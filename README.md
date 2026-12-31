@@ -25,7 +25,13 @@ Mayús+F10 ejecuta el archivo actual. Hay más de 50 lenguajes predefinidos, y e
 intérprete tiene que estar instalado en la máquina donde corre el IDE. También se detectan las tareas
 de Cargo, npm, Maven, Gradle, Go, .NET, CMake, Make y otros.
 
-- **Comandos del proyecto:** «Editar configuraciones», guardados en `.ai-ide/run.json`.
+- **Configuraciones:** «Editar configuraciones» ofrece 93 tipos de lenguajes, frameworks, pruebas y
+  herramientas (Python, Java, Vite, Next.js, Angular, Spring Boot, Django, FastAPI, pytest, JUnit,
+  Docker Compose…), primero los que detecta en el proyecto. Cada uno pide lo suyo (puerto, perfil,
+  argumentos, módulo) y enseña el comando que resulta. También tienen variables de entorno, un comando
+  previo y «Varias a la vez». Se guardan en `.ai-ide/run.json`.
+- **Webs:** al ejecutar Vite, Next.js y demás, la página se abre en el navegador del IDE cuando el
+  servidor está listo; con Depurar, además, conectada al depurador.
 - **Lenguajes nuevos o cambiados:** Ajustes, Ejecución, o `languages.json` en la carpeta de configuración
   (`~/.config/ai-ide`, `~/Library/Application Support/ai-ide` o `%APPDATA%\ai-ide`):
 
@@ -53,9 +59,25 @@ Clic a la izquierda de una línea para poner un punto de interrupción (clic der
 de veces o mensaje) y Mayús+F9. F8 siguiente línea, F7 entrar, Mayús+F8 salir, F9 continuar, Alt+F9
 hasta el cursor. Alt+F8 evalúa una expresión, y el panel Depurar tiene una consola para lo mismo.
 
-Funciona con Python, Java, JavaScript y TypeScript (Node), C, C++, Rust y Go. En C, C++ y Rust usa gdb
+Evaluar y la consola usan el lenguaje del código donde está parado, con sus colores y autocompletado.
+
+Funciona con Python, Java, JavaScript y TypeScript (Node y navegador), C, C++, Rust y Go. En C, C++ y Rust usa gdb
 14 o posterior si está, y si no CodeLLDB; en su consola, `-exec` delante envía una orden al depurador.
 «Conectar el depurador» se une a un programa que ya está en marcha (Python, Node o Java).
+
+### El front, dentro del IDE
+
+Alt+F2 abre un navegador en una pestaña. Es un Chrome sin ventana que corre en la máquina del IDE, así
+que `localhost` es esa máquina también cuando te conectas desde otro equipo. Usa el Chrome, Edge,
+Chromium o Brave instalado, o el que se descarga desde Ajustes, Lenguajes (130 MB).
+
+- El botón del bicho lo une al depurador: los puntos de interrupción del editor paran el código de la
+  página, también TypeScript y archivos empaquetados con *source maps*. El front y el back se pueden
+  depurar a la vez. Necesita Node.
+- Tiene las herramientas de desarrollo de Chrome, tamaños de móvil, esquema claro u oscuro y capturas.
+- Si no encuentra el código de la página, elige su carpeta en el menú del navegador.
+- Límites: no hay selectores nativos de color y fecha, ni búsqueda dentro de la página. En algunos
+  Linux Chrome no puede aislar las páginas; el IDE avisa, y conviene usarlo solo con sitios de confianza.
 
 ## Bases de datos y mensajería
 

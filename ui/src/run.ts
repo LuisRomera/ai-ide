@@ -1,10 +1,12 @@
-import { api, RunConfig } from './api';
+import { api, basename, dirname, joinPath, RunConfig } from './api';
+import { openBrowser } from './browser';
 import { absolute, saveAll } from './docs';
-import { debugConfig, debugFile, javaMain } from './debug';
-import { ask, attempt, dialog, h, icon, iconButton, menuUnder, toast } from './dom';
+import { attach, debugConfig, debugFile, javaMain } from './debug';
+import { ask, attempt, h, icon, iconButton, menuUnder, toast } from './dom';
 import { hooks } from './lsp';
+import { editRuns, runType } from './runconfig';
 import { activePath, onActive } from './tabs';
-import { isRunning, onRunning, runCommand, startProgram, stopCommand } from './terminal';
+import { closeRun, isRunning, onRunning, printed, runAndWait, runCommand, stopCommand } from './terminal';
 
 const CURRENT = 'Archivo actual';
 let configs: RunConfig[] = [];
@@ -58,14 +60,90 @@ async function choose() {
   ]);
 }
 
-async function start(c: RunConfig) {
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** Starts a configuration, with the debugger or without it. */
+async function start(given: RunConfig, debugging = false): Promise<void> {
+  const type = await runType(given.type);
+  const { config: c } = await api.runResolve(given, debugging);
+  if (c.problem) return toast(`«${c.name}»: ${c.problem}.`, 'error', c.kind === 'custom' ? { label: 'Editar', run: edit } : undefined);
   if (c.missing) {
-    const tool = { java: 'jdk', kotlinc: '', rustc: '' }[c.missing];
-    toast(`Para ejecutar «${c.name}» hace falta ${c.missing}, que no está instalado en la máquina donde se ejecuta el IDE.`, 'error', tool ? { label: 'Instalar', run: () => hooks.install(tool) } : undefined);
-    return;
+    const tool = { java: 'jdk' }[c.missing];
+    return toast(`Para ejecutar «${c.name}» hace falta ${c.missing}, que no está instalado en la máquina donde se ejecuta el IDE.`, 'error', tool ? { label: 'Instalar', run: () => hooks.install(tool) } : undefined);
   }
+  if (debugging && type?.debug === 'none') return toast(`${type.name} no se puede depurar desde el IDE. Puedes ejecutarlo.`, 'error');
+  if (type?.debug === 'each') return startAll(c, debugging);
   await saveAll();
-  await runCommand(c.name, c.command, c.cwd);
+  if (c.type === 'web') return page(c.url!, debugging);
+  if (c.before && (await runAndWait(`Antes de ${c.name}`, c.before, c.cwd)) !== 0) throw new Error('No se ha ejecutado, porque el comando previo ha fallado. Mira el terminal');
+
+  // The page is opened when the program is ready, so an earlier run must not be taken for it.
+  const web = debugging && (type?.debug === 'browser' || type?.debug === 'both');
+  const url = c.url && (c.open || web) ? new URL(c.url) : null;
+  let taken = false;
+  if (url) {
+    const again = closeRun(c.name);
+    const port = Number(url.port || 80);
+    taken = await api.listening(port);
+    for (let i = 0; again && taken && i < 15; i++) { await wait(200); taken = await api.listening(port); }
+  }
+
+  const file = c.values.script ? joinPath(c.cwd, c.values.script) : '';
+  if (!debugging || type?.debug === 'browser') {
+    if (file.endsWith('.java') && ['java', 'file'].includes(c.type) && (await usesJavaBuild())) await runJava(c.name, file, c.values.args, c.values.vm, c.cwd, c.vars);
+    else await runCommand(c.name, c.command, c.cwd, c.vars);
+  } else if (type?.debug === 'java') {
+    await runCommand(c.name, c.command, c.cwd, c.vars);
+    const port = await until(c.name, async (text) => Number(/Listening for transport dt_socket at address: (?:\S+:)?(\d+)/.exec(text)?.[1]));
+    if (!port) return;
+    await attach('java', '127.0.0.1', port);
+  } else await debugConfig(given);
+
+  if (!url) return;
+  const ready = await until(c.name, async (text) => {
+    // These servers take another port when theirs is busy, and say which.
+    const said = type?.group === 'Frontend' ? /https?:\/\/(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1?\]):(\d+)/.exec(text) : null;
+    if (said) { url.port = said[1]; url.protocol = said[0].split('//')[0]; }
+    else if (taken) return false;
+    return api.listening(Number(url.port || 80));
+  });
+  if (ready) await page(url.href, web);
+}
+
+/** Waits for a program to get to some point; gives nothing if it ends before or never does. */
+async function until<T>(title: string, test: (text: string) => Promise<T>): Promise<T | null> {
+  for (let i = 0; i < 1500; i++) {
+    const out = printed(title);
+    const found = out && (await test(out.text));
+    if (found) return found;
+    // Under a debugger, the terminal takes a moment to appear.
+    if (out ? !out.running : i > 100) return null;
+    await wait(200);
+  }
+  return null;
+}
+
+async function page(url: string, debugging: boolean) {
+  const view = await openBrowser(url);
+  if (view && debugging) await view.debugAt(url);
+}
+
+/** Only one program can have the debugger, besides a page. */
+async function startAll(c: RunConfig, debugging: boolean) {
+  const all = (await api.runnable('')).project;
+  const names = c.values.list.split('\n');
+  const gone = names.filter((n) => !all.some((x) => x.name === n));
+  if (gone.length) toast(`«${c.name}» incluye configuraciones que ya no existen: ${gone.join(', ')}.`, 'error');
+  let program = false, web = false;
+  for (const x of all.filter((x) => names.includes(x.name) && x.type !== 'compound')) {
+    const how = (await runType(x.type))?.debug;
+    const page = how === 'browser' || how === 'both';
+    const debug = debugging && how !== 'none' && (page ? !web : !program) && !(how === 'both' && program);
+    if (debug) { web ||= page; program ||= how !== 'browser'; }
+    // Each goes on its own, but in order: the terminals would mix otherwise.
+    const started = start(x, debug).catch((e: Error) => toast(`«${x.name}»: ${e.message}`, 'error'));
+    await Promise.race([started, wait(1500)]);
+  }
 }
 
 export async function runFile(path: string) {
@@ -74,15 +152,16 @@ export async function runFile(path: string) {
     toast('No sé cómo ejecutar este tipo de archivo. Crea una configuración con el comando.', 'error');
     return;
   }
-  // A Java class of a Maven or Gradle project needs its dependencies.
-  if (path.endsWith('.java') && !file.missing && (await usesJavaBuild())) {
-    await saveAll();
-    const { main, classPaths, modulePaths } = await javaMain(absolute(path));
-    const all = [...modulePaths, ...classPaths];
-    await startProgram(file.name, ['java', '-cp', all.join(all.some((p) => p.includes('\\')) ? ';' : ':'), main.mainClass.split('/').pop()!], '');
-    return;
-  }
-  await start(file);
+  await start(path.endsWith('.java') && (await usesJavaBuild()) ? { ...file, type: 'java', values: { script: path }, cwd: '' } : file);
+}
+
+/** A Java class of a Maven or Gradle project needs its dependencies. */
+async function runJava(title: string, path: string, args = '', vm = '', cwd = '', env: Record<string, string> = {}) {
+  const { main, classPaths, modulePaths } = await javaMain(absolute(path));
+  const all = [...modulePaths, ...classPaths];
+  const classes = all.join(all.some((p) => p.includes('\\')) ? ';' : ':');
+  // In a variable: it may be longer than a command can be on Windows.
+  await runCommand(title, `java ${vm} ${main.mainClass.split('/').pop()} ${args}`.replace(/ +/g, ' ').trim(), cwd, { ...env, CLASSPATH: classes });
 }
 const usesJavaBuild = async () => configs.some((c) => /^(mvn|gradle|sh \.\/(mvnw|gradlew)|mvnw|gradlew)/.test(c.command));
 
@@ -93,7 +172,7 @@ export async function runWithArguments() {
   const { file } = await api.runnable(path);
   if (!file) return runFile(path);
   await ask(`Ejecutar ${file.name} con argumentos`, 'Argumentos', '', async (args) => {
-    const c: RunConfig = { name: `${file.name} ${args}`, command: `${file.command} ${args}`, cwd: file.cwd, kind: 'custom' };
+    const c: RunConfig = { ...file, name: `${file.name} ${args}`, type: 'file', values: { script: basename(path), args }, cwd: dirname(path), kind: 'custom' };
     const saved = (await api.runnable('')).project.filter((x) => x.kind === 'custom' && x.name !== c.name);
     await api.saveRun([c, ...saved]);
     configs = (await api.runnable('')).project;
@@ -109,7 +188,7 @@ export async function debug() {
     return;
   }
   const c = (await api.runnable('')).project.find((x) => x.name === chosen);
-  if (c) await debugConfig(c);
+  if (c) await start(c, true);
 }
 
 export async function run() {
@@ -125,37 +204,12 @@ export async function run() {
 }
 
 export async function edit() {
-  const list = h('div', { class: 'configs' });
-  const add = (c?: RunConfig) => {
-    const row = h('div', { class: 'config' },
-      h('input', { value: c?.name ?? '', placeholder: 'Nombre', 'aria-label': 'Nombre' }),
-      h('input', { value: c?.command ?? '', placeholder: 'Comando, p. ej. python3 app.py --debug', 'aria-label': 'Comando', class: 'mono', spellcheck: 'false' }),
-      h('input', { value: c?.cwd ?? '', placeholder: 'Carpeta (raíz)', 'aria-label': 'Carpeta', class: 'mono', spellcheck: 'false' }),
-      iconButton('close', 'Quitar', () => row.remove()));
-    list.append(row);
-    return row;
-  };
-  const custom = configs.filter((c) => c.kind === 'custom');
-  custom.forEach(add);
-  if (!custom.length) add();
-  let saved: RunConfig[] = [];
-  const ok = await dialog({
-    title: 'Configuraciones de ejecución', ok: 'Guardar', wide: true,
-    body: [h('p', {}, 'Se guardan en .ai-ide/run.json, dentro del proyecto.'), list,
-      h('button', { type: 'button', onclick: () => add().querySelector('input')!.focus() }, 'Añadir configuración')],
-    submit: () => {
-      saved = [...list.children].map((r) => [...r.querySelectorAll('input')].map((i) => i.value.trim()))
-        .filter(([name, command, cwd]) => name || command || cwd)
-        .map(([name, command, cwd]) => {
-          if (!name || !command) throw new Error('Cada configuración necesita nombre y comando');
-          return { name, command, cwd: cwd.replace(/^\/+|\/+$/g, ''), kind: 'custom' as const };
-        });
-      return api.saveRun(saved);
-    },
-  });
-  if (!ok) return;
   configs = (await api.runnable('')).project;
-  const added = saved.find((c) => !custom.some((x) => x.name === c.name));
+  const before = configs.filter((c) => c.kind === 'custom').map((c) => c.name);
+  const saved = await editRuns(configs, chosen);
+  if (!saved) return;
+  configs = (await api.runnable('')).project;
+  const added = saved.filter((c) => !before.includes(c.name)).at(-1);
   if (added) pick(added.name);
   else if (!configs.some((c) => c.name === chosen)) pick(CURRENT);
 }

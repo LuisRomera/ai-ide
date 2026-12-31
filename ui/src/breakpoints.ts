@@ -81,11 +81,12 @@ export function setVerdicts(uri: string, sent: Breakpoint[], answers: { verified
   draw(uri);
 }
 /** The code of a breakpoint got loaded. Adapters may have moved it to the next line with code. */
-export function setVerified(uri: string | null, line?: number) {
+export function setVerified(uri: string | null, line?: number): Breakpoint | undefined {
   const near = all.filter((b) => b.uri === uri && b.rejected && (!line || b.line <= line)).at(-1);
-  if (!near) return;
+  if (!near) return undefined;
   near.rejected = undefined;
   draw(near.uri);
+  return near;
 }
 export function clearVerdicts() { all.forEach((b) => { b.rejected = undefined; }); [...new Set(all.map((b) => b.uri))].forEach(draw); }
 

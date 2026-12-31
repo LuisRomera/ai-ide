@@ -1,7 +1,7 @@
 //! What can be run: single files in any known language, tasks found in build files,
 //! and the user's own configurations.
 
-use crate::{config::Config, python, relative, resolve, Result};
+use crate::{config::Config, python, relative, resolve, run_types, Result};
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, fs, path::{Path, PathBuf}};
 
@@ -22,18 +22,49 @@ impl Language {
     }
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct RunConfig {
     pub name: String,
-    pub command: String,
+    /// One of [`run_types`].
+    #[serde(rename = "type")]
+    pub type_: String,
+    /// What its fields have.
+    pub values: BTreeMap<String, String>,
     /// Relative to the project root.
-    #[serde(default)]
     pub cwd: String,
-    #[serde(default)]
+    pub env: BTreeMap<String, String>,
+    /// A command to run first, which must succeed.
+    pub before: String,
     pub kind: Kind,
+
+    // From here on, worked out by `run_types::fill`.
+    pub command: String,
+    /// `env`, and what the type adds.
+    pub vars: BTreeMap<String, String>,
+    pub url: Option<String>,
+    pub open: bool,
     /// The program this needs, when it is not installed.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub missing: Option<String>,
+    /// Why it cannot run.
+    pub problem: Option<String>,
+}
+
+impl RunConfig {
+    /// Those that only have a command are of the type "shell".
+    pub(crate) fn normalize(&mut self) {
+        if self.type_.is_empty() {
+            self.type_ = "shell".into();
+        }
+        if self.type_ == "shell" && !self.values.contains_key("command") {
+            self.values.insert("command".into(), std::mem::take(&mut self.command));
+        }
+    }
+
+    /// Of the type "shell", with its command worked out.
+    fn shell(name: String, command: String, cwd: String, kind: Kind) -> Self {
+        checked(Self { name, type_: "shell".into(), values: [("command".to_string(), command.clone())].into(), command, cwd, kind, ..Default::default() })
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -154,23 +185,31 @@ pub fn for_file(config: &Config, root: &Path, rel: &str) -> Result<Option<RunCon
         _ => command,
     };
     let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
-    Ok(Some(checked(RunConfig { name, command, cwd: relative(root, parent), kind: Kind::File, missing: None })))
+    Ok(Some(RunConfig::shell(name, command, relative(root, parent), Kind::File)))
 }
 
 /// Everything runnable in the project: the user's configurations, then detected tasks.
-pub fn for_project(root: &Path) -> Vec<RunConfig> {
+pub fn for_project(config: &Config, root: &Path) -> Result<Vec<RunConfig>> {
     let mut out = custom(root);
-    detect(root, "", &mut out);
-    // Monorepos: also look one level down.
-    if let Ok(entries) = crate::files::list(root, "") {
-        for e in entries.iter().filter(|e| e.dir && !e.name.starts_with('.')) {
-            if !["node_modules", "target", "build", "dist", "vendor", "venv"].contains(&e.name.as_str()) {
-                detect(root, &e.path, &mut out);
-            }
-        }
+    let parts = parts(root);
+    out.extend(parts.iter().flat_map(|sub| run_types::ready(root, sub)));
+    let mut out = out.into_iter().map(|c| run_types::fill(config, root, c, false)).collect::<Result<Vec<_>>>()?;
+    for sub in &parts {
+        detect(root, sub, &mut out);
     }
+    // The user's own replace those of the same name.
+    let mut seen = std::collections::HashSet::new();
+    out.retain(|c| seen.insert(c.name.clone()));
     out.truncate(200);
-    out.into_iter().map(checked).collect()
+    Ok(out)
+}
+
+/// The project folder and, for monorepos, those right inside.
+pub(crate) fn parts(root: &Path) -> Vec<String> {
+    let mut out = vec![String::new()];
+    let inside = crate::files::list(root, "").unwrap_or_default().into_iter().filter(|e| e.dir && !e.name.starts_with('.'));
+    out.extend(inside.filter(|e| !["node_modules", "target", "build", "dist", "vendor", "venv"].contains(&e.name.as_str())).map(|e| e.path));
+    out
 }
 
 fn custom_path(root: &Path) -> PathBuf {
@@ -181,17 +220,31 @@ pub fn custom(root: &Path) -> Vec<RunConfig> {
     fs::read(custom_path(root)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
 }
 
-pub fn save_custom(root: &Path, configs: &[RunConfig]) -> Result<()> {
+pub fn save_custom(root: &Path, configs: Vec<RunConfig>) -> Result<()> {
     #[derive(Serialize)]
-    struct Saved<'a> {
-        name: &'a str,
-        command: &'a str,
-        cwd: &'a str,
+    struct Saved {
+        name: String,
+        #[serde(rename = "type", skip_serializing_if = "String::is_empty")]
+        type_: String,
+        #[serde(skip_serializing_if = "String::is_empty")]
+        command: String,
+        #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+        values: BTreeMap<String, String>,
+        cwd: String,
+        #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+        env: BTreeMap<String, String>,
+        #[serde(skip_serializing_if = "String::is_empty")]
+        before: String,
     }
-    for c in configs {
+    let mut list = Vec::new();
+    for mut c in configs {
         resolve(root, &c.cwd)?;
+        c.normalize();
+        // The simplest ones stay easy to read and to write by hand.
+        let command = if c.type_ == "shell" { c.values.remove("command").unwrap_or_default() } else { String::new() };
+        let type_ = if c.type_ == "shell" && !command.is_empty() { String::new() } else { c.type_ };
+        list.push(Saved { name: c.name, type_, command, values: c.values, cwd: c.cwd, env: c.env, before: c.before });
     }
-    let list: Vec<_> = configs.iter().map(|c| Saved { name: &c.name, command: &c.command, cwd: &c.cwd }).collect();
     fs::create_dir_all(root.join(".ai-ide"))?;
     let json = serde_json::to_string_pretty(&list).map_err(std::io::Error::from)?;
     Ok(fs::write(custom_path(root), json + "\n")?)
@@ -202,7 +255,7 @@ fn detect(root: &Path, sub: &str, out: &mut Vec<RunConfig>) {
     let has = |f: &str| dir.join(f).is_file();
     let mut add = |name: &str, command: &str| {
         let name = if sub.is_empty() { name.to_owned() } else { format!("{name} ({sub})") };
-        out.push(RunConfig { name, command: command.into(), cwd: sub.into(), kind: Kind::Project, missing: None });
+        out.push(RunConfig::shell(name, command.into(), sub.into(), Kind::Project));
     };
 
     if has("Cargo.toml") {
@@ -211,32 +264,20 @@ fn detect(root: &Path, sub: &str, out: &mut Vec<RunConfig>) {
         }
     }
     if has("package.json") {
-        let pm = [("pnpm-lock.yaml", "pnpm"), ("yarn.lock", "yarn"), ("bun.lockb", "bun"), ("bun.lock", "bun")]
-            .iter()
-            .find(|(f, _)| has(f))
-            .map_or("npm", |(_, p)| p);
-        #[derive(Deserialize)]
-        struct Package {
-            #[serde(default)]
-            scripts: BTreeMap<String, String>,
-        }
-        let package = fs::read(dir.join("package.json")).ok().and_then(|b| serde_json::from_slice::<Package>(&b).ok());
-        for script in package.map(|p| p.scripts).unwrap_or_default().keys() {
-            add(&format!("{pm} run {script}"), &format!("{pm} run {}", quote(script)));
+        let pm = run_types::manager(root, &dir);
+        for script in run_types::scripts(&dir) {
+            add(&format!("{pm} run {script}"), &format!("{pm} run {}", quote(&script)));
         }
         add(&format!("{pm} install"), &format!("{pm} install"));
     }
     if has("pom.xml") {
-        let mvn = if cfg!(windows) && has("mvnw.cmd") { "mvnw.cmd" } else if cfg!(unix) && has("mvnw") { "sh ./mvnw" } else { "mvn" };
+        let mvn = run_types::maven(&dir);
         for goal in ["package", "test", "clean install"] {
             add(&format!("mvn {goal}"), &format!("{mvn} {goal}"));
         }
-        if fs::read_to_string(dir.join("pom.xml")).is_ok_and(|p| p.contains("spring-boot")) {
-            add("mvn spring-boot:run", &format!("{mvn} spring-boot:run"));
-        }
     }
     if has("build.gradle") || has("build.gradle.kts") {
-        let gradle = if cfg!(windows) && has("gradlew.bat") { "gradlew.bat" } else if cfg!(unix) && has("gradlew") { "sh ./gradlew" } else { "gradle" };
+        let gradle = run_types::gradle(&dir);
         for task in ["run", "build", "test"] {
             add(&format!("gradle {task}"), &format!("{gradle} {task}"));
         }
@@ -246,9 +287,6 @@ fn detect(root: &Path, sub: &str, out: &mut Vec<RunConfig>) {
         add("go test ./...", "go test ./...");
     }
     let py = python::environment(root, &dir).map_or(python::DEFAULT.to_owned(), |p| quote(&p.to_string_lossy()));
-    if has("manage.py") {
-        add("Django runserver", &format!("{py} manage.py runserver"));
-    }
     if has("pyproject.toml") || has("pytest.ini") || has("setup.py") {
         add("pytest", &format!("{py} -m pytest"));
     }
@@ -289,7 +327,7 @@ fn detect(root: &Path, sub: &str, out: &mut Vec<RunConfig>) {
     }
 }
 
-fn make_targets(text: &str) -> Vec<&str> {
+pub(crate) fn make_targets(text: &str) -> Vec<&str> {
     let mut out: Vec<&str> = Vec::new();
     for line in text.lines() {
         let Some((target, rest)) = line.split_once(':') else { continue };
@@ -305,7 +343,7 @@ fn make_targets(text: &str) -> Vec<&str> {
 }
 
 /// Notes the program a command starts with when it is not on PATH.
-fn checked(mut c: RunConfig) -> RunConfig {
+pub(crate) fn checked(mut c: RunConfig) -> RunConfig {
     let program = c.command.split_whitespace().next().unwrap_or("");
     let simple = !program.is_empty() && program.chars().all(|ch| ch.is_ascii_alphanumeric() || "-_+.".contains(ch));
     let builtin = ["cd", "echo", "export", "set", "call", "source", ".", "exec", "test"].contains(&program)
@@ -384,8 +422,12 @@ mod tests {
         fs::write(t.path().join("Makefile"), "CC := gcc\n.PHONY: all\nall: x\n\tcc a:b\nx.o: x.c\nall: y\n").unwrap();
         fs::create_dir(t.path().join("web")).unwrap();
         fs::write(t.path().join("web/package.json"), r#"{"scripts":{"dev":"vite"}}"#).unwrap();
-        save_custom(t.path(), &[RunConfig { name: "Mío".into(), command: "echo hi".into(), cwd: "".into(), kind: Kind::Custom, missing: None }]).unwrap();
-        let names: Vec<_> = for_project(t.path()).into_iter().map(|c| (c.name, c.cwd)).collect();
+        save_custom(t.path(), vec![RunConfig { name: "Mío".into(), command: "echo hi".into(), ..Default::default() }]).unwrap();
+        let saved = fs::read_to_string(custom_path(t.path())).unwrap();
+        assert!(saved.contains(r#""command": "echo hi""#) && !saved.contains("values"), "{saved}");
+        let cfg = Config::at(t.path().join(".cfg")).unwrap();
+        assert_eq!(for_project(&cfg, t.path()).unwrap()[0].command, "echo hi");
+        let names: Vec<_> = for_project(&cfg, t.path()).unwrap().into_iter().map(|c| (c.name, c.cwd)).collect();
         let s = |a: &str, b: &str| (a.to_string(), b.to_string());
         assert_eq!(names, [s("Mío", ""), s("make all", ""), s("make x.o", ""), s("npm run dev (web)", "web"), s("npm install (web)", "web")]);
     }

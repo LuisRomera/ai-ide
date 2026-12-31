@@ -58,6 +58,10 @@ const PATHS: Record<string, string> = {
   group: 'M5.500 3.500a2 2 0 1 0 0 4 2 2 0 0 0 0-4zM2 13c0-2.500 1.500-3.800 3.500-3.800S9 10.500 9 13M10.500 4a1.800 1.800 0 1 1 0 3.600M11 9.300c1.800.200 3 1.500 3 3.700',
   server: 'M2.500 3h11v4h-11zM2.500 9h11v4h-11zM5 5h.1M5 11h.1',
   queue: 'M2.500 3h11v3h-11zM2.500 8h11M2.500 10.500h11M2.500 13h11',
+  back: 'M10 3.500L5.500 8l4.500 4.500',
+  forward: 'M6 3.500L10.500 8 6 12.500',
+  more: 'M8 3.500h.1M8 8h.1M8 12.500h.1',
+  browser: 'M8 2a6 6 0 1 0 0 12A6 6 0 0 0 8 2zM2 8h12M8 2c-4 4-4 8 0 12M8 2c4 4 4 8 0 12',
   save: 'M8 2.500v7M5 7l3 3 3-3M3 13h10',
   undo: 'M5.500 3.500L3 6l2.500 2.500M3 6h6a3.500 3.500 0 0 1 0 7H6',
 };
@@ -83,6 +87,8 @@ const BADGES: [string, string, string][] = [
   ['cs', 'C#', '#9a75d6'], ['rb', 'Rb', '#d6605a'], ['php', 'Ph', '#8c93d0'], ['swift', 'Sw', '#ee7d50'], ['html htm', '<>', '#e07a50'],
   ['css scss less', '#', '#5a9be0'], ['json jsonc', '{}', '#c9a94f'], ['md mdx', 'M', '#7fa7c9'], ['toml yaml yml ini cfg conf lock', '≡', '#8f98a3'],
   ['sh bash zsh fish ps1 bat', '$', '#7cb37a'], ['sql', 'Db', '#c98ac0'], ['mongo', 'Mg', '#7cb37a'], ['redis', 'Re', '#d6605a'], ['elastic', 'Es', '#5c9fd6'], ['svg png jpg jpeg gif webp ico', '▣', '#7cb37a'], ['xml', '<>', '#c99a5a'],
+  ['csv tsv', '▦', '#7cb37a'], ['txt log', '≡', '#8f98a3'], ['vue', 'V', '#7cb37a'], ['svelte', 'Sv', '#ee7d50'], ['astro', 'As', '#a97bff'], ['graphql', 'Gq', '#c98ac0'], ['ipynb', 'Ju', '#ee7d50'],
+  ['scala', 'Sc', '#d6605a'], ['dart', 'Da', '#4fb8d4'], ['lua', 'Lu', '#5a9be0'], ['r', 'R', '#5c9fd6'], ['tf', 'Tf', '#a97bff'], ['zig', 'Zg', '#d9b84a'], ['ex exs', 'Ex', '#a97bff'], ['jl', 'Jl', '#a97bff'], ['hs', 'Hs', '#8c93d0'],
 ];
 
 export function fileIcon(name: string): HTMLElement {

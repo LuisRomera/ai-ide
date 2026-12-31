@@ -17,10 +17,11 @@ import { palette } from './palette';
 import { branchButton, commitPanel, focusSearch, loadTodos, problemCount, problemsPanel, projectTitle, refreshGit, searchPanel, todoPanel } from './panels';
 import { applyPrefs, prefs, theme } from './prefs';
 import { canRun, debug, edit as editRuns, loadRun, run, runBar, runFile, runWithArguments } from './run';
+import { debugInBrowser, openBrowser } from './browser';
 import { resultsPanel, resultsHooks } from './results';
 import { keymapText, openSettings } from './settings';
 import * as tabs from './tabs';
-import { adopt, focusTerminal, isRunning, openTerminal, restoreTerminals, setShowTerminals, stopCommand, terminalPanel } from './terminal';
+import { adopt, focusTerminal, isRunning, openTerminal, restoreTerminals, setOpenLink, setShowTerminals, stopCommand, terminalPanel } from './terminal';
 import * as tree from './tree';
 import { hierarchy, showUsages, usagesHooks, usagesPanel } from './usages';
 import { chooseProject, goTo, welcome } from './welcome';
@@ -60,6 +61,7 @@ const button = (id: string, p: Panel, toggle: () => void) => {
 };
 const strip = h('nav', { class: 'strip', 'aria-label': 'Paneles' },
   ...Object.entries(sides).map(([id, p]) => button(id, p, () => showSide(id, true))),
+  iconButton('browser', `Navegador (${showKey('Alt+F2')})`, () => execute('browser')),
   h('span', { class: 'spacer' }),
   ...Object.entries(bottoms).map(([id, p]) => button(id, p, () => showBottom(id, true))));
 buttons.get('problems')!.append(problemCount);
@@ -216,6 +218,7 @@ register(
   { id: 'sql-console', name: 'Abrir una consola de base de datos…', run: consoleHere }, { id: 'sql-connection', name: 'Elegir la base de datos de este archivo SQL…', run: pickConnection, when: () => editable() && activeDoc()!.model.getLanguageId() === 'sql' },
   { id: 'run-args', name: 'Ejecutar con argumentos…', run: runWithArguments, when: editable }, { id: 'run-edit', name: 'Editar configuraciones…', run: editRuns },
   { id: 'attach', name: 'Conectar el depurador a un programa…', run: attachDialog },
+  { id: 'browser', name: 'Abrir el navegador', key: 'Alt+F2', run: () => openBrowser() }, { id: 'browser-debug', name: 'Depurar una página web en el navegador', run: debugInBrowser },
   { id: 'stop', name: 'Detener', key: 'Ctrl+F2', run: () => (dbg.active() ? dbg.stop() : stopCommand()), when: () => dbg.active() || isRunning() },
   { id: 'debug-restart', name: 'Volver a empezar la depuración', run: dbg.restartDebug, when: dbg.active },
   { id: 'resume', name: 'Continuar', key: 'F9', run: dbg.resume, when: paused }, { id: 'pause', name: 'Pausar', run: dbg.pause, when: () => dbg.active() && !paused() },
@@ -264,11 +267,11 @@ const bar = menuBar([
   ['Editar', () => [...items('undo redo - cut copy paste copy-path copy-reference - find replace find-next find-previous find-files replace-files -'),
     sub('Selección y cursores', 'select-all expand shrink column - next-occurrence all-occurrences cursor-above cursor-below'), sub('Líneas y texto', 'duplicate delete-line join new-line sort - upper lower')]],
   ['Ver', () => [sub('Paneles', 'panel-project panel-commit panel-database panel-results panel-usages panel-debug panel-todo panel-git panel-problems panel-terminal - hide-panels'), sub('Apariencia', 'theme fullscreen - zoom-in zoom-out zoom-reset'),
-    sub('Editor', 'line-numbers wrap whitespace minimap usage-counts inlay'), null, ...items('doc peek params - recent')]],
+    sub('Editor', 'line-numbers wrap whitespace minimap usage-counts inlay'), null, ...items('browser - doc peek params - recent')]],
   ['Navegar', () => items('back forward - everywhere go-symbol go-file line structure - definition implementation type usages - callers callees subtypes supertypes - next-problem previous-problem bracket reveal')],
   ['Código', () => [...items('generate complete fix - comment comment-block - format format-selection imports indent - line-up line-down'), sub('Plegar', 'fold unfold fold-all unfold-all')]],
   ['Refactorizar', () => items('refactor - rename extract inline rewrite - rename-file delete-file')],
-  ['Ejecutar', () => [...items('run debug run-file debug-file run-args run-edit attach - stop debug-restart - resume pause step-over step-into step-out run-to-cursor show-current - evaluate watch console - breakpoint breakpoints mute'), null, sub('Consultas', 'sql-run sql-stop - sql-console sql-connection')]],
+  ['Ejecutar', () => [...items('run debug run-file debug-file run-args run-edit - browser browser-debug attach - stop debug-restart - resume pause step-over step-into step-out run-to-cursor show-current - evaluate watch console - breakpoint breakpoints mute'), null, sub('Consultas', 'sql-run sql-stop - sql-console sql-connection')]],
   ['Git', () => (git.inRepo()
     ? [...items('commit push pull fetch - log'), sub('Este archivo', 'diff diff-branch file-log blame'), sub('Ramas', 'branch-switch branch-new branch-rename branch-delete - merge rebase - op-continue op-abort'), ...items('stash unstash tag remote - clone')]
     : items('git-init clone'))],
@@ -336,6 +339,7 @@ tabs.tabMenu.push((doc) => (doc.external ? [] : [
 const fileExtras = (path: string): (MenuItem | null)[] => [
   ...(git.inRepo() ? [{ label: 'Historial en Git', run: () => git.showLog(path) }, { label: 'Comparar con otra rama…', run: () => git.compareWithBranch(path) }] : []),
   { label: 'Historial local…', run: () => git.localHistory(path) },
+  ...(/\.(html?|svg)$/i.test(path) ? [{ label: 'Abrir en el navegador', run: () => openBrowser(monaco.Uri.file(absolute(path)).toString(true)) }] : []),
 ];
 
 // The menu of the editor itself.
@@ -354,6 +358,8 @@ tabs.extendEditors((editor) => {
   own('blame', '3_git', 1);
   own('file-log', '3_git', 2);
 });
+
+setOpenLink(openBrowser);
 
 let lastShift = 0;
 window.addEventListener('keyup', (e) => {

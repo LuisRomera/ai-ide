@@ -1,9 +1,9 @@
 //! Language servers, debuggers and runtimes the IDE can install for the user, without
 //! administrator rights, in its own data folder. Programs already on PATH always win.
 
-use crate::{invalid, Error, Result};
+use crate::{browser, invalid, Error, Result};
 use serde::Serialize;
-use std::{ffi::OsString, fs, io::Read, path::{Path, PathBuf}};
+use std::{ffi::OsString, fs, path::{Path, PathBuf}};
 
 const PYRIGHT: &str = "1.1.414";
 const TS_SERVER: &str = "6.1.0";
@@ -32,7 +32,8 @@ const TOOLS: &[(&str, &str, &str, u32, &str)] = &[
     ("jdk", "Java: JDK 25 (Eclipse Temurin)", "Compilar y ejecutar Java, con el código fuente de la biblioteca estándar", 200, "javac"),
     ("jdtls", "Java: Eclipse JDT", "Autocompletado, navegación, errores y depurador. Necesita Java 25 o posterior", 52, "jdtls"),
     ("typescript", "JavaScript y TypeScript: servidor de lenguaje", "Navegación entre archivos y tipos de las librerías", 15, "typescript-language-server"),
-    ("js-debug", "JavaScript y TypeScript: js-debug", "Depurador de Node.js", 2, ""),
+    ("js-debug", "JavaScript y TypeScript: js-debug", "Depurador de Node.js y de páginas web. Necesita Node.js", 2, ""),
+    ("chrome", "Navegador: Chrome sin ventana", "Ver y depurar páginas web dentro del IDE", 130, ""),
     ("clangd", "C y C++: clangd", "Autocompletado, navegación y errores", 112, "clangd"),
     ("codelldb", "C, C++ y Rust: CodeLLDB", "Depurador", 52, ""),
     ("rust-analyzer", "Rust: rust-analyzer", "Autocompletado, navegación y errores. Necesita rustup", 40, "rust-analyzer"),
@@ -117,7 +118,7 @@ pub fn list() -> Vec<Tool> {
             gives,
             download_mb,
             installed: installed(id),
-            on_system: !program.is_empty() && which::which(program).is_ok(),
+            on_system: if id == "chrome" { browser::on_system().is_some() } else { !program.is_empty() && which::which(program).is_ok() },
         })
         .collect()
 }
@@ -194,6 +195,10 @@ fn fill(id: &str, to: &Path) -> Result<()> {
             &format!("https://github.com/microsoft/vscode-js-debug/releases/download/v{JS_DEBUG}/js-debug-dap-v{JS_DEBUG}.tar.gz"),
             to,
         ),
+        "chrome" => {
+            let (url, folder) = browser::download()?;
+            download_zip(&url, to, &folder)
+        }
         "codelldb" => {
             let platform = match (std::env::consts::OS, arm) {
                 ("linux", false) => "linux-x64",
@@ -263,7 +268,7 @@ fn download_zip(url: &str, to: &Path, strip: &str) -> Result<()> {
         #[cfg(unix)]
         if mode.is_some_and(|m| m & 0o170000 == 0o120000) {
             let mut target = String::new();
-            entry.read_to_string(&mut target)?;
+            std::io::Read::read_to_string(&mut entry, &mut target)?;
             // Only links inside the same folder, such as libfoo.so -> libfoo.so.1.
             if !target.contains('/') {
                 std::os::unix::fs::symlink(target, &out)?;

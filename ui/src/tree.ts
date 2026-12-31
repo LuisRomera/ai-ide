@@ -3,6 +3,7 @@ import { absolute, uriOf } from './docs';
 import { ask, attempt, confirm, copy, fileIcon, h, icon, iconButton, menu, MenuItem } from './dom';
 import { isLibrary, forgetLibraries, libraryUri, listLibrary, ROOT } from './libraries';
 import { hooks as lspHooks } from './lsp';
+import { askNewFile } from './newfile';
 import { activePath, openDiff, openBeside, openFile, openUri, pathsMoved } from './tabs';
 
 const children = new Map<string, Entry[]>();
@@ -138,13 +139,14 @@ export async function revealActive() {
 }
 
 export function newFile(dir: string) {
-  attempt(() => ask('Nuevo archivo', dir ? `Nombre, dentro de ${dir}` : 'Nombre', '', async (name) => {
-    const path = joinPath(dir, name.replaceAll('\\', '/'));
+  attempt(() => askNewFile(dir, async (name, content) => {
+    const path = joinPath(dir, name);
     await api.createFile(path);
+    if (content) await api.write(path, content, null);
     await reveal(path);
     await refreshDirs([dir, dirname(path)]);
     await openFile(path);
-  }, 'Crear'));
+  }));
 }
 
 export function newDir(dir: string) {

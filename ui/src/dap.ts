@@ -12,6 +12,10 @@ export class Dap {
   onRequest: (command: string, args: Json) => Promise<Json> = async () => ({});
   onClose: () => void = () => {};
   closed = false;
+  /** It debugs a web page, which can go on at the same time as a program. */
+  browser = false;
+  /** What it debugs was already running, so stopping only lets go of it. */
+  attached = false;
   private seq = 1;
   private pending = new Map<number, { resolve: (v: Json) => void; reject: (e: Error) => void }>();
 

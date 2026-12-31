@@ -2,7 +2,7 @@ import * as monaco from 'monaco-editor';
 import { api, basename, DebugPlan, project, RunConfig } from './api';
 import { Breakpoint, breakpoints, clearVerdicts, muted, onBreakpoints, setVerdicts, setVerified } from './breakpoints';
 import { Dap, Json } from './dap';
-import { normal, rawUri, saveAll, schemes } from './docs';
+import { getDoc, normal, rawUri, saveAll, schemes } from './docs';
 import { toast } from './dom';
 import { clientFor, hooks } from './lsp';
 import { activeDoc, activeEditor, codeEditors, openUri } from './tabs';
@@ -23,9 +23,8 @@ const notify = () => onState.forEach((f) => f());
 const print = (text: string, kind = 'console', dap?: Dap, ref = 0) => onOutput.forEach((f) => f(text, kind, dap, ref));
 
 let daps: Dap[] = [];
-/** The program was already running, so stopping only lets go of it. */
-let attached = false;
-let again: (() => Promise<void>) | null = null;
+const titles = { program: '', browser: '' };
+let again: { run: () => Promise<void>; browser: boolean } | null = null;
 /** For "run to cursor": a breakpoint that goes away at the next stop. */
 let temporary: Breakpoint | null = null;
 export const watches: string[] = [];
@@ -60,9 +59,33 @@ export async function debugFile(path: string) {
   await start(basename(path), () => api.debugFile(path));
 }
 export async function debugConfig(c: RunConfig) {
-  await start(c.name, () => api.debugCommand(c.command, c.cwd));
+  await start(c.name, async () => (await api.runResolve(c, true, true)).plan!);
 }
-export const restartDebug = async () => { if (again) { await stop(); await again(); } };
+export const restartDebug = async () => { const a = again; if (a) { await stop(a.browser); await a.run(); } };
+
+/** A program and a web page can be debugged at once; starting one leaves the other alone. */
+function starting(title: string, browser: boolean, run: () => Promise<void>) {
+  again = { run, browser };
+  titles[browser ? 'browser' : 'program'] = title;
+  const first = !daps.length;
+  if (first) Object.assign(state, { threads: [], thread: null, frames: [], frame: null, reason: '' });
+  state.running = true;
+  retitle();
+  if (first) onStart.forEach((f) => f());
+  notify();
+}
+const retitle = () => { state.title = [titles.program, titles.browser].filter(Boolean).join(' + '); };
+/** Nothing is left of one of the two. */
+function over(browser: boolean) {
+  titles[browser ? 'browser' : 'program'] = '';
+  retitle();
+  if (daps.length) notify(); else ended();
+}
+function failed(browser: boolean) {
+  daps.filter((d) => d.browser === browser).forEach((d) => d.close());
+  daps = daps.filter((d) => d.browser !== browser);
+  over(browser);
+}
 
 async function start(title: string, getPlan: () => Promise<DebugPlan>) {
   const plan = await getPlan();
@@ -71,22 +94,18 @@ async function start(title: string, getPlan: () => Promise<DebugPlan>) {
     toast('Para depurar este lenguaje falta una herramienta.', 'info', { label: 'Instalar', run: () => hooks.install(tool) });
     return;
   }
-  if (state.running) await stop();
+  await stop(false);
   await saveAll();
   if (plan.build && (await runAndWait(`Compilar ${title}`, plan.build, plan.cwd)) !== 0) throw new Error('No se ha podido compilar. Mira los errores en el terminal');
   if (plan.cargo) plan.launch.program = await api.debugCargo(plan.cwd, plan.cargo);
-  again = () => start(title, getPlan);
-
-  Object.assign(state, { title, running: true, threads: [], thread: null, frames: [], frame: null, reason: '' });
-  onStart.forEach((f) => f());
-  notify();
+  starting(title, false, () => start(title, getPlan));
   try {
     if (plan.adapter === 'java') {
-      const { port, launch } = await javaLaunch(String(plan.launch.file));
+      const { port, launch } = await javaLaunch(plan.launch);
       await begin({ port }, 'java', 'launch', launch);
     } else await begin({ adapter: plan.adapter }, plan.adapter, 'launch', plan.launch);
   } catch (e) {
-    ended();
+    failed(false);
     throw e;
   }
 }
@@ -106,18 +125,15 @@ export async function javaMain(file: string) {
   return { java, main, modulePaths, classPaths };
 }
 
-async function javaLaunch(file: string) {
+async function javaLaunch({ file, ...given }: Json) {
   const { java, main, modulePaths, classPaths } = await javaMain(file);
   const port = Number(await java.run('vscode.java.startDebugSession'));
-  return { port, launch: { type: 'java', name: main.mainClass, request: 'launch', mainClass: main.mainClass, projectName: main.projectName, modulePaths, classPaths, cwd: project.root, console: 'integratedTerminal' } };
+  return { port, launch: { type: 'java', name: main.mainClass, request: 'launch', mainClass: main.mainClass, projectName: main.projectName, modulePaths, classPaths, cwd: project.root, console: 'integratedTerminal', ...given } };
 }
 
 export async function attach(kind: 'python' | 'node' | 'java', host: string, port: number) {
-  if (state.running) await stop();
-  again = () => attach(kind, host, port);
-  Object.assign(state, { title: `${host}:${port}`, running: true, threads: [], thread: null, frames: [], frame: null });
-  onStart.forEach((f) => f());
-  notify();
+  await stop(false);
+  starting(`${host}:${port}`, false, () => attach(kind, host, port));
   try {
     if (kind === 'java') {
       const java = await clientFor('java');
@@ -126,30 +142,54 @@ export async function attach(kind: 'python' | 'node' | 'java', host: string, por
     } else if (kind === 'python') await begin({ host, port }, 'python', 'attach', { justMyCode: false }); // debugpy already listens there
     else await begin({ adapter: 'node' }, 'node', 'attach', { type: 'pwa-node', request: 'attach', name: 'Node', address: host, port, cwd: project.root, skipFiles: ['<node_internals>/**'] });
   } catch (e) {
-    ended();
+    failed(false);
     throw e;
   }
 }
 
-async function begin(where: { adapter: string } | { port: number; host?: string }, type: string, request: string, args: Json, parentPort = 0) {
+/** Debugs the pages of a site open in the browser of the IDE. `folder` is where their code is. */
+export async function attachBrowser(port: number, folder: string, url: string) {
+  const site = new URL(url);
+  const title = site.host || 'página';
+  await stop(true);
+  await saveAll();
+  starting(title, true, () => attachBrowser(port, folder, url));
+  try {
+    await begin({ adapter: 'node' }, 'chrome', 'attach', {
+      type: 'pwa-chrome', request: 'attach', name: title, address: '127.0.0.1', port, webRoot: folder, cwd: folder, sourceMaps: true, smartStep: true,
+      // Other windows of the IDE may have pages of other projects in the same browser.
+      urlFilter: `${site.protocol}//${site.host}/*`,
+      skipFiles: ['**/node_modules/**', '**/@vite/**', '**/@react-refresh', 'chrome-extension:**'],
+    });
+    notify();
+  } catch (e) {
+    failed(true);
+    throw e;
+  }
+}
+export const browserAttached = () => daps.some((d) => d.browser);
+export const detachBrowser = () => stop(true);
+
+async function begin(where: { adapter: string } | { port: number; host?: string }, type: string, request: string, args: Json, parent?: Dap) {
   const dap = await Dap.open(where);
-  dap.port ||= parentPort;
+  dap.port ||= parent?.port ?? 0;
+  dap.browser = type === 'chrome';
+  dap.attached = parent?.attached ?? request === 'attach';
   daps.push(dap);
-  if (!parentPort) attached = request === 'attach';
   dap.onClose = () => {
     daps = daps.filter((d) => d !== dap);
     state.threads = state.threads.filter((t) => t.dap !== dap);
-    if (!daps.length) ended();
-    else if (state.dap === dap) resumed(dap);
+    if (state.dap === dap) resumed(dap);
+    if (!daps.some((d) => d.browser === dap.browser)) over(dap.browser);
   };
   dap.onRequest = async (command, a) => {
     if (command === 'runInTerminal') {
-      await startProgram(state.title, a.args, a.cwd, a.env ?? {});
+      await startProgram(titles.program, a.args, a.cwd, a.env ?? {});
       return {};
     }
     if (command === 'startDebugging') {
       // Node: each process or worker is debugged over its own connection.
-      begin({ port: dap.port }, type, a.request, a.configuration, dap.port).catch((e: Error) => print(`${e.message}\n`, 'stderr'));
+      begin({ port: dap.port }, type, a.request, a.configuration, dap).catch((e: Error) => print(`${e.message}\n`, 'stderr'));
       return {};
     }
     throw new Error(`Unsupported: ${command}`);
@@ -171,6 +211,7 @@ async function begin(where: { adapter: string } | { port: number; host?: string 
   await launched;
 }
 
+const answers = new WeakMap<Breakpoint, Map<Dap, Json>>();
 async function sendBreakpoints(dap: Dap, uri: string) {
   const sent = muted ? [] : breakpoints().filter((b) => b.uri === uri && b.enabled);
   const all = temporary?.uri === uri ? [...sent, temporary] : sent;
@@ -179,7 +220,12 @@ async function sendBreakpoints(dap: Dap, uri: string) {
       source: sourceOf(uri), lines: all.map((b) => b.line), sourceModified: false,
       breakpoints: all.map((b) => ({ line: b.line, condition: b.condition, hitCondition: b.hits, logMessage: b.log })),
     });
-    setVerdicts(uri, sent, r.breakpoints);
+    // With two debuggers, the one that does not know this file must not make it look wrong.
+    setVerdicts(uri, sent, sent.map((b, i) => {
+      const said = answers.get(b) ?? new Map<Dap, Json>();
+      answers.set(b, said.set(dap, r.breakpoints[i] ?? {}));
+      return [...said].find(([d, a]) => a.verified && daps.includes(d))?.[1] ?? r.breakpoints[i];
+    }));
   } catch { /* adapters reject files of other languages */ }
 }
 onBreakpoints.push((uris) => { for (const d of daps) for (const u of uris) void sendBreakpoints(d, u); });
@@ -211,7 +257,10 @@ function onEvent(dap: Dap, event: string, b: Json) {
       resumed(dap);
       break;
     case 'breakpoint':
-      if (b.breakpoint?.verified && b.breakpoint.source) setVerified(sourceUri(b.breakpoint.source), b.breakpoint.line);
+      if (b.breakpoint?.verified && b.breakpoint.source) {
+        const found = setVerified(sourceUri(b.breakpoint.source), b.breakpoint.line);
+        if (found) answers.get(found)?.set(dap, b.breakpoint);
+      }
       break;
     case 'thread':
       if (b.reason === 'exited') { state.threads = state.threads.filter((t) => t.dap !== dap || t.id !== b.threadId); notify(); }
@@ -275,6 +324,7 @@ function resumed(dap: Dap) {
 function ended() {
   daps.forEach((d) => d.close());
   daps = [];
+  Object.assign(titles, { program: '', browser: '' });
   temporary = null;
   Object.assign(state, { running: false, dap: null, threads: [], thread: null, frames: [], frame: null, reason: '' });
   clearVerdicts();
@@ -315,11 +365,13 @@ export async function runToCursor() {
   await resume();
 }
 
-export async function stop() {
-  const all = [...daps];
+/** Stops everything, or only the web page, or only what is not. */
+export async function stop(browser?: boolean) {
+  const all = daps.filter((d) => browser === undefined || d.browser === browser);
+  if (!all.length) return;
   const limit = new Promise((r) => setTimeout(r, 1500));
-  await Promise.race([limit, Promise.all(all.map((d) => d.request('disconnect', { terminateDebuggee: !attached }).catch(() => {})))]);
-  ended();
+  await Promise.race([limit, Promise.all(all.map((d) => d.request('disconnect', { terminateDebuggee: !d.attached }).catch(() => {})))]);
+  if (browser === undefined) ended(); else failed(browser);
 }
 
 export async function showCurrent() { if (state.frame) await selectFrame(state.frame); }
@@ -355,10 +407,38 @@ export async function setValue(v: Value, value: string) {
   await state.dap!.request('setVariable', { variablesReference: v.parent, name: v.name, value });
   notify();
 }
-export async function complete(text: string, column: number): Promise<string[]> {
-  if (!state.dap?.caps.supportsCompletionsRequest || !state.frame) return [];
-  const { targets } = await state.dap.request('completions', { frameId: state.frame.id, text, column });
-  return targets.map((t: Json) => t.text ?? t.label);
+export interface Suggestion { label: string; text: string; type?: string; detail?: string; sort?: string }
+/** What can go at this column (from 1) of a line of code. */
+export async function complete(text: string, column: number): Promise<Suggestion[]> {
+  if (!state.dap || !state.frame) return [];
+  if (state.dap.caps.supportsCompletionsRequest) {
+    const { targets } = await state.dap.request('completions', { frameId: state.frame.id, text, column });
+    if (targets.length) return targets.map((t: Json) => {
+      const [, label, detail] = /^(.*?) : (.+)$/.exec(t.label) ?? ['', t.label, t.detail]; // Java writes `size() : int`
+      return { label, text: t.text ?? label, type: t.type, detail, sort: t.sortText };
+    });
+  }
+  // Without help from the debugger: the variables in view, or what is inside the value before the dot.
+  const owner = /([\w$][\w$.[\]]*)(?:\.|->)[\w$]*$/.exec(text.slice(0, column - 1))?.[1];
+  let refs: number[];
+  if (owner) refs = [(await evaluate(owner, 'hover')).ref];
+  else refs = (await scopes()).filter((s) => !s.expensive).map((s) => s.ref);
+  const found = (await Promise.all(refs.filter(Boolean).map((r) => children(r)))).flat().filter((v) => /^[\w$]+$/.test(v.name));
+  return found.map((v) => ({ label: v.name, text: v.name, type: owner ? 'field' : 'variable', detail: v.type }));
+}
+
+/** The language of the code where the program stopped, which is that of what is evaluated there. */
+export function frameLanguage(): { id: string; name: string } {
+  const uri = state.frame?.uri;
+  const known = monaco.languages.getLanguages();
+  let id = 'plaintext';
+  if (uri) {
+    const file = monaco.Uri.parse(uri).path.toLowerCase();
+    id = getDoc(uri)?.model.getLanguageId() ?? known.find((l) => l.extensions?.some((e) => file.endsWith(e)))?.id ?? id;
+  }
+  // The code inside a .vue, .svelte or .html file, or in one with no known extension, is still JavaScript.
+  if (state.dap && (state.dap.browser || state.dap.adapter === 'node') && !/^(java|type)script/.test(id)) id = 'typescript';
+  return { id, name: id === 'plaintext' ? '' : known.find((l) => l.id === id)?.aliases?.[0] ?? id };
 }
 
 // ---------- In the editor ----------
@@ -401,7 +481,7 @@ monaco.languages.registerHoverProvider('*', {
     const before = /[\w$.]*$/.exec(model.getLineContent(position.lineNumber).slice(0, word.startColumn - 1))![0];
     try {
       const v = await evaluate(before + word.word, 'hover');
-      return { range: new monaco.Range(position.lineNumber, word.startColumn - before.length, position.lineNumber, word.endColumn), contents: [{ value: `\`\`\`\n${before + word.word} = ${v.value.slice(0, 2000)}\n\`\`\`` }] };
+      return { range: new monaco.Range(position.lineNumber, word.startColumn - before.length, position.lineNumber, word.endColumn), contents: [{ value: `\`\`\`${model.getLanguageId()}\n${before + word.word} = ${v.value.slice(0, 2000)}\n\`\`\`` }] };
     } catch { return null; }
   },
 });

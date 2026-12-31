@@ -1,5 +1,6 @@
 //! IDE engine: everything that touches the machine, with no knowledge of HTTP or UI.
 
+pub mod browser;
 pub mod config;
 pub mod db;
 pub mod debug;
@@ -11,6 +12,7 @@ pub mod lsp;
 pub mod project;
 pub mod python;
 pub mod run;
+pub mod run_types;
 pub mod search;
 pub mod term;
 pub mod tools;

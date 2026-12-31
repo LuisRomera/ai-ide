@@ -3,10 +3,11 @@ import { breakpoints, edit, goTo, muted, onBreakpoints, remove, removeAll, setEn
 import { execute, keyOf, commands, showKey } from './commands';
 import { Dap } from './dap';
 import {
-  canSet, chooseFilters, chosenFilters, children, complete, evaluate, exceptionFilters, onOutput, onStart, onState, scopes, selectFrame, selectThread, setInlineValues,
+  canSet, chooseFilters, chosenFilters, children, evaluate, exceptionFilters, frameLanguage, onOutput, onStart, onState, scopes, selectFrame, selectThread, setInlineValues,
   setValue, state, Value, watches,
 } from './debug';
 import { getDoc } from './docs';
+import { expression } from './expression';
 import { ask, attempt, copy, dialog, h, icon, iconButton, menu } from './dom';
 import { prefs } from './prefs';
 import { activeEditor } from './tabs';
@@ -54,8 +55,7 @@ const frames = h('div', { class: 'frames' });
 const variables = h('div', { class: 'variables', role: 'tree', 'aria-label': 'Variables' });
 const watchList = h('div', { class: 'watch-list', role: 'tree', 'aria-label': 'Expresiones observadas' });
 const output = h('div', { class: 'output', role: 'log' });
-const repl = h('input', { class: 'mono', placeholder: 'Evaluar una expresión', 'aria-label': 'Evaluar una expresión', spellcheck: 'false', autocomplete: 'off' });
-const hints = h('div', { class: 'repl-hints', hidden: true });
+const repl = expression({ label: 'Evaluar una expresión', hint: 'Evaluar una expresión', lines: 1, onEnter: () => attempt(submit), onUp: () => { if (at > 0) repl.set(past[--at]); }, onDown: () => { if (at < past.length) repl.set(past[++at] ?? ''); } });
 const status = h('span', { class: 'debug-status' });
 const tools = h('div', { class: 'debug-tools', role: 'toolbar', 'aria-label': 'Depuración' });
 
@@ -64,7 +64,7 @@ export const debugPanel = h('div', { class: 'debug' }, tools,
     h('section', {}, h('h3', {}, 'Llamadas'), frames),
     h('section', {}, h('h3', {}, 'Variables'), variables,
       h('h3', {}, 'Observadas', h('span', { class: 'spacer' }), iconButton('plus', 'Añadir expresión', () => attempt(() => ask('Observar una expresión', 'Expresión', '', addWatch, 'Añadir')))), watchList),
-    h('section', { class: 'console' }, h('h3', {}, 'Consola', h('span', { class: 'spacer' }), iconButton('close', 'Vaciar la consola', () => output.replaceChildren())), output, h('div', { class: 'repl' }, icon('chevron'), repl, hints))));
+    h('section', { class: 'console' }, h('h3', {}, 'Consola', h('span', { class: 'spacer' }), iconButton('close', 'Vaciar la consola', () => output.replaceChildren())), output, h('div', { class: 'repl' }, icon('chevron'), repl.el))));
 
 export function buildTools(ids: [string, string][]) {
   const buttons = ids.map(([id, name]) => {
@@ -168,12 +168,11 @@ onOutput.push((text, kind, dap, ref) => {
 const past: string[] = [];
 let at = 0;
 async function submit() {
-  const text = repl.value.trim();
+  const text = repl.get();
   if (!text) return;
   past.push(text);
   at = past.length;
-  repl.value = '';
-  hints.hidden = true;
+  repl.set('');
   add(h('div', { class: 'out input' }, `> ${text}`));
   try {
     const v = await evaluate(text);
@@ -185,36 +184,7 @@ async function submit() {
   output.scrollTop = output.scrollHeight;
 }
 
-let pick = -1;
-async function suggest() {
-  const text = repl.value;
-  const list = text ? await complete(text, (repl.selectionStart ?? text.length) + 1).catch(() => []) : [];
-  if (text !== repl.value) return;
-  pick = -1;
-  hints.hidden = !list.length;
-  hints.replaceChildren(...[...new Set(list)].slice(0, 12).map((t) => h('button', { tabindex: '-1', onclick: () => { accept(t); repl.focus(); } }, t)));
-}
-function accept(t: string) {
-  repl.value = repl.value.replace(/[\w$]*$/, '') + t;
-  hints.hidden = true;
-}
-repl.addEventListener('input', () => void suggest());
-repl.addEventListener('blur', () => setTimeout(() => { hints.hidden = true; }, 200));
-repl.addEventListener('keydown', (e) => {
-  const list = hints.hidden ? [] : [...hints.children] as HTMLElement[];
-  if (e.key === 'Enter') { if (pick >= 0 && list.length) accept(list[pick].textContent!); else attempt(submit); }
-  else if (e.key === 'Tab' && list.length) accept(list[Math.max(0, pick)].textContent!);
-  else if (e.key === 'Escape' && list.length) hints.hidden = true;
-  else if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && list.length) {
-    pick = (pick + (e.key === 'ArrowDown' ? 1 : -1) + list.length) % list.length;
-    list.forEach((b, i) => b.classList.toggle('active', i === pick));
-  } else if (e.key === 'ArrowUp' && at > 0) repl.value = past[--at];
-  else if (e.key === 'ArrowDown' && at < past.length) repl.value = past[++at] ?? '';
-  else return;
-  e.preventDefault();
-  e.stopPropagation();
-});
-export const focusConsole = () => repl.focus();
+export const focusConsole = () => repl.editor.focus();
 
 const selected = () => {
   const editor = activeEditor();
@@ -224,18 +194,26 @@ const selected = () => {
 };
 
 export async function evaluateDialog() {
-  const input = h('textarea', { rows: '3', class: 'mono', 'aria-label': 'Expresión', spellcheck: 'false' });
-  input.value = selected();
+  const { name } = frameLanguage();
+  const run = () => input.el.closest('form')!.requestSubmit();
+  const input = expression({ label: 'Expresión', hint: 'Una expresión o varias líneas de código', value: selected(), lines: 4, onEnter: run });
   const result = h('div', { class: 'evaluate-result', role: 'tree' });
-  await dialog({
-    title: 'Evaluar expresión', ok: 'Evaluar', cancel: 'Cerrar', wide: true, body: [input, result],
+  const done = dialog({
+    title: name ? `Evaluar código ${name}` : 'Evaluar expresión', ok: 'Evaluar', cancel: 'Cerrar', wide: true,
+    body: [input.el, h('p', { class: 'hint' }, 'Intro evalúa; Mayús+Intro añade una línea.'), result],
     submit: async () => {
-      const v = await evaluate(input.value);
-      result.replaceChildren(valueRow({ ...v, name: 'resultado' }, 'evaluate', state.dap));
+      if (!input.get()) throw new Error('Escribe qué quieres evaluar');
+      result.replaceChildren();
+      const v = await evaluate(input.get());
+      result.replaceChildren(valueRow({ ...v, name: 'resultado' }, 'evaluate', state.dap), v.type ? h('p', { class: 'muted' }, `Tipo: ${v.type}`) : '');
       void draw();
       return false;
     },
   });
+  input.editor.focus();
+  input.editor.setSelection(input.editor.getModel()!.getFullModelRange());
+  await done;
+  input.dispose();
 }
 
 // ---------- List of breakpoints ----------

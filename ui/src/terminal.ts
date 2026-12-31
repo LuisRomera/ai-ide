@@ -1,5 +1,5 @@
 import { FitAddon } from '@xterm/addon-fit';
-import { Terminal } from '@xterm/xterm';
+import { ILink, Terminal } from '@xterm/xterm';
 import '@xterm/xterm/css/xterm.css';
 import { api, joinPath, TermInfo } from './api';
 import { attempt, h, icon, iconButton } from './dom';
@@ -18,6 +18,9 @@ const THEMES = {
     brightBlack: '#5a5d6b', brightRed: '#db3b4b', brightGreen: '#1f8a3b', brightYellow: '#946b00', brightBlue: '#1750eb', brightMagenta: '#a43bb0', brightCyan: '#007e8a', brightWhite: '#080808',
   },
 };
+
+let openLink: (url: string) => unknown = () => {};
+export const setOpenLink = (f: typeof openLink) => { openLink = f; };
 
 class Session {
   readonly term = new Terminal({ fontFamily: "'JetBrains Mono Variable', monospace", allowProposedApi: false, cursorBlink: true, scrollback: 10_000 });
@@ -96,11 +99,14 @@ class Session {
     this.term.registerLinkProvider({
       provideLinks: (y, done) => {
         const line = this.term.buffer.active.getLine(y - 1)?.translateToString(true) ?? '';
-        const links = [...line.matchAll(/((?:[A-Za-z]:)?[\w@./\\+-]+\.\w+)(?::(\d+)(?::(\d+))?|", line (\d+))/g)].map((m) => ({
+        const web = [...line.matchAll(/https?:\/\/[^\s'"<>`)\]]+/g)].map((m) => ({ at: m.index, text: m[0].replace(/[.,;:]+$/, '') }));
+        const links: ILink[] = [...line.matchAll(/((?:[A-Za-z]:)?[\w@./\\+-]+\.\w+)(?::(\d+)(?::(\d+))?|", line (\d+))/g)].map((m) => ({
           text: m[0],
           range: { start: { x: m.index + 1, y }, end: { x: m.index + m[0].length, y } },
           activate: () => attempt(() => this.follow(m[1], Number(m[2] ?? m[4]), Number(m[3] ?? 1))),
-        }));
+        })).filter((l) => !web.some((w) => l.range.start.x > w.at && l.range.start.x <= w.at + w.text.length));
+        // The address a development server prints is one of the machine with the IDE, so it opens in its browser.
+        for (const w of web) links.push({ text: w.text, range: { start: { x: w.at + 1, y }, end: { x: w.at + w.text.length, y } }, activate: () => attempt(() => openLink(w.text.replace('//0.0.0.0', '//localhost'))) });
         done(links.length ? links : undefined);
       },
     });
@@ -195,10 +201,28 @@ async function start(t: { command?: string; argv?: string[]; env?: Record<string
 export const openTerminal = async (cwd: string) => { await start({ cwd, title: cwd ? cwd.split('/').pop()! : 'Terminal' }); };
 
 /** Runs a command, replacing its previous run. */
-export async function runCommand(title: string, command: string, cwd: string) {
-  const old = sessions.find((s) => s.info.command && s.info.title === title && s.info.cwd === cwd);
+export async function runCommand(title: string, command: string, cwd: string, env: Record<string, string> = {}) {
+  closeRun(title);
+  return start({ command, cwd, title, env });
+}
+const runOf = (title: string) => sessions.find((s) => s.info.command && s.info.title === title);
+/** Ends the previous run of something, if there is one. */
+export function closeRun(title: string) {
+  const old = runOf(title);
   if (old) remove(old);
-  return start({ command, cwd, title });
+  return !!old;
+}
+/** What a run has printed so far, or null if its terminal is not there. */
+export function printed(title: string): { text: string; running: boolean } | null {
+  const s = runOf(title);
+  if (!s) return null;
+  const b = s.term.buffer.active;
+  let text = '';
+  for (let i = Math.max(0, b.length - 500); i < b.length; i++) {
+    const line = b.getLine(i);
+    if (line) text += (line.isWrapped ? '' : '\n') + line.translateToString(true);
+  }
+  return { text, running: s.running };
 }
 
 /** Runs a command and gives its exit code, or null if its terminal was closed. */
@@ -206,8 +230,7 @@ export const runAndWait = async (title: string, command: string, cwd: string) =>
 
 /** Runs a program without a shell in between. */
 export async function startProgram(title: string, argv: string[], cwd: string, env: Record<string, string | null> = {}) {
-  const old = sessions.find((s) => s.info.title === title && s.info.command);
-  if (old) remove(old);
+  closeRun(title);
   return start({ argv, env, cwd, title });
 }
 

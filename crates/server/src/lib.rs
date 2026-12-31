@@ -3,6 +3,7 @@
 
 mod api;
 mod auth;
+mod browser;
 mod cli;
 mod sockets;
 
@@ -26,6 +27,7 @@ pub struct App {
     pub config: Config,
     pub terminals: Terminals,
     pub databases: Databases,
+    pub browser: browser::Slot,
     pub token: String,
     pub addr: SocketAddr,
 }
@@ -61,6 +63,7 @@ pub async fn bind(
         databases: Databases::new(config.dir()),
         config,
         terminals: Terminals::default(),
+        browser: Default::default(),
         addr: listener.local_addr()?,
     });
     let router = router(app.clone());
@@ -95,6 +98,8 @@ fn router(app: Shared) -> Router {
         .route("/ws/lsp", any(sockets::language_server))
         .route("/ws/dap", any(sockets::debugger))
         .route("/ws/watch", any(sockets::watch))
+        .route("/ws/browser/{kind}/{id}", any(browser::socket))
+        .route("/devtools/{version}/{*path}", get(browser::devtools))
         .fallback(get(asset))
         .layer(middleware::from_fn_with_state(app.clone(), auth::require))
         .route("/login", post(auth::login))
@@ -105,7 +110,7 @@ fn router(app: Shared) -> Router {
 
 async fn security_headers(mut res: Response) -> Response {
     let h = res.headers_mut();
-    h.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
+    h.entry(header::X_FRAME_OPTIONS).or_insert(HeaderValue::from_static("DENY"));
     h.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
     h.insert(header::REFERRER_POLICY, HeaderValue::from_static("no-referrer"));
     res

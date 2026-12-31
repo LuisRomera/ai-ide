@@ -8,7 +8,8 @@ import { editorOptions, onPrefs } from './prefs';
 type Editor = monaco.editor.IStandaloneCodeEditor;
 interface Diff { original: monaco.editor.ITextModel; modified: monaco.editor.ITextModel; own: monaco.editor.ITextModel[] }
 /** Something that is not text, in a tab of its own. */
-export interface Page { el: HTMLElement; close?: () => void }
+/** `aside`: files open in the other half, so that the page stays on view. */
+export interface Page { el: HTMLElement; close?: () => void; aside?: boolean }
 interface Tab { id: string; title: string; doc?: Doc; diff?: Diff; page?: Page; sign?: string; el: HTMLElement; view?: monaco.editor.ICodeEditorViewState | null }
 
 export const onActive: (() => void)[] = [];
@@ -181,6 +182,7 @@ function focusPane(p: Pane, force = false) {
   panes.forEach((x) => x.el.classList.toggle('focused', x === p && panes.length > 1));
   onActive.forEach((f) => f());
 }
+const other = () => panes.find((p) => p !== focused) ?? addPane();
 function addPane() {
   const p = new Pane();
   panes.push(p);
@@ -279,13 +281,14 @@ export async function openBeside(uri: string, direction: 'row' | 'column') {
   await loadDoc(uri); // a file that cannot be opened must not leave an empty half
   note();
   editorArea.classList.toggle('column', direction === 'column');
-  focusPane(panes.find((p) => p !== focused) ?? addPane(), true);
+  focusPane(other(), true);
   await show(uri);
 }
 
 async function show(uri: string, at?: monaco.IRange) {
-  const pane = focused;
   const doc = await loadDoc(uri);
+  if (focused.current?.page?.aside) focusPane(other());
+  const pane = focused;
   const tab = pane.tabs.find((t) => t.id === doc.uri) ?? pane.add(doc.uri, doc.name, doc);
   if (tab !== pane.current) pane.activate(tab);
   if (at) {
@@ -305,6 +308,23 @@ export function openPage<T extends Page>(id: string, title: string, sign: string
   focused.activate(focused.add(id, title, undefined, undefined, page, sign));
   return page;
 }
+/** Like `openPage`, but next to the file being edited. */
+export function openPageBeside<T extends Page>(id: string, title: string, sign: string, make: () => T): T {
+  if (focused.current && !focused.current.page?.aside) {
+    if (!isSplit()) editorArea.classList.remove('column');
+    focusPane(other(), true);
+  }
+  return openPage(id, title, sign, make);
+}
+const pageTab = (page: Page) => { for (const p of panes) { const t = p.tabs.find((x) => x.page === page); if (t) return { p, t }; } return null; };
+export function renamePage(page: Page, title: string) {
+  const at = pageTab(page);
+  if (!at) return;
+  at.t.title = at.t.el.title = title;
+  at.t.el.querySelector('.name')!.textContent = title;
+}
+export function closePage(page: Page) { const at = pageTab(page); at?.p.drop(at.t); }
+export function showPage(page: Page) { const at = pageTab(page); at?.p.activate(at.t); }
 /** Closes the pages whose identifier starts like this. */
 export function dropPages(prefix: string) { for (const p of [...panes]) p.tabs.filter((t) => t.page && t.id.startsWith(prefix)).forEach((t) => p.drop(t)); }
 

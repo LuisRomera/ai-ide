@@ -16,7 +16,7 @@ use tokio::{
     sync::mpsc,
 };
 
-const MAX_MESSAGE: usize = 64 * 1024 * 1024;
+pub const MAX_MESSAGE: usize = 64 * 1024 * 1024;
 /// Terminal output sent but not yet drawn by the browser. Past this, wait for it.
 const WINDOW: u64 = 512 * 1024;
 const CHUNK: usize = 64 * 1024;
@@ -144,7 +144,7 @@ impl Drop for Workspace {
     }
 }
 
-fn large(ws: WebSocketUpgrade) -> WebSocketUpgrade {
+pub fn large(ws: WebSocketUpgrade) -> WebSocketUpgrade {
     ws.max_message_size(MAX_MESSAGE).max_frame_size(MAX_MESSAGE)
 }
 

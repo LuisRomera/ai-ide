@@ -1,6 +1,12 @@
 export interface Entry { name: string; path: string; dir: boolean }
 export interface FileContent { content: string; version: string }
-export interface RunConfig { name: string; command: string; cwd: string; kind: 'custom' | 'project' | 'file'; missing?: string }
+export interface RunConfig {
+  name: string; type: string; values: Record<string, string>; cwd: string; env: Record<string, string>; before: string; kind: 'custom' | 'project' | 'file';
+  /** Worked out by the server from the rest. */
+  command: string; vars?: Record<string, string>; url?: string; open?: boolean; missing?: string; problem?: string;
+}
+export interface RunField { id: string; label: string; kind: 'text' | 'raw' | 'number' | 'file' | 'dir' | 'check' | 'select' | 'list'; value?: string; hint?: string; ext?: string; suggest?: string; options?: string[]; required: boolean }
+export interface RunType { id: string; name: string; group: string; icon: string; fields: RunField[]; url: string | null; open: boolean; debug: 'browser' | 'both' | 'java' | 'main' | 'each' | 'none' | null }
 export interface Change { path: string; from: string | null; status: 'A' | 'M' | 'D' | 'R' | '?' | 'U' }
 export interface GitStatus { repo: boolean; branch: string; upstream: string | null; ahead: number; behind: number; changes: Change[] }
 export interface TermInfo { id: number; title: string; command: string | null; cwd: string; exit: number | null }
@@ -77,6 +83,11 @@ export const api = {
     call<{ hits: Hit[]; truncated: boolean }>('POST', '/api/search', { root: root(), ...q }),
   runnable: (path: string) => call<{ file: RunConfig | null; project: RunConfig[] }>('GET', query('/api/run', { root: root(), path })),
   saveRun: (configs: RunConfig[]) => call('POST', '/api/run', { root: root(), configs }),
+  runTypes: () => call<{ types: RunType[]; detected: { type: string; cwd: string }[] }>('GET', query('/api/run/types', { root: root(), path: '' })),
+  runSuggest: (cwd: string, kind: string) => call<string[]>('GET', query('/api/run/suggest', { root: root(), cwd, kind })),
+  /** The command of a configuration and, if asked for, how to start it under a debugger. */
+  runResolve: (config: RunConfig, debug = false, plan = false) => call<{ config: RunConfig; plan: DebugPlan | null }>('POST', '/api/run/resolve', { root: root(), config, debug, plan }),
+  listening: (port: number) => call<boolean>('GET', query('/api/run/listening', { port: String(port) })),
   git: () => call<GitStatus>('GET', query('/api/git', { root: root() })),
   gitOriginal: (path: string) => call<string>('GET', query('/api/git/original', { root: root(), path })),
   /** Runs git and returns what it prints. */
@@ -97,11 +108,13 @@ export const api = {
   installTool: (id: string) => call<TermInfo>('POST', `/api/tools/${id}`, { root: root() }),
   removeTool: (id: string) => call('DELETE', `/api/tools/${id}`),
   debugFile: (path: string) => call<DebugPlan>('GET', query('/api/debug/plan', { root: root(), path })),
-  debugCommand: (command: string, cwd: string) => call<DebugPlan>('GET', query('/api/debug/plan', { root: root(), command, cwd })),
   debugCargo: (cwd: string, args: string[]) => call<string>('POST', '/api/debug/cargo', { root: root(), cwd, args }),
   lsp: (language: string) => call<LspServer>('GET', query('/api/lsp', { language, root: root() })),
   databases: () => call<{ connections: Connection[]; drivers: Driver[] }>('GET', '/api/db'),
   db: <T = null>(op: string, args: object) => call<T>('POST', '/api/db', { op, ...args }),
+  browserState: () => call<{ installed: boolean; servers: number[] }>('GET', '/api/browser'),
+  startBrowser: (fine: boolean) => call<{ port: number; socket: string; exposed: boolean; version: string }>('POST', '/api/browser', { fine }),
+  webRoot: (paths: string[]) => call<{ dir: string; sure: boolean }>('POST', '/api/browser/root', { root: root(), paths }),
   terms: () => call<TermInfo[]>('GET', query('/api/terms', { root: root() })),
   newTerm: (t: { command?: string; argv?: string[]; env?: Record<string, string | null>; cwd?: string; title: string; cols?: number; rows?: number }) =>
     call<TermInfo>('POST', '/api/terms', { root: root(), ...t }),

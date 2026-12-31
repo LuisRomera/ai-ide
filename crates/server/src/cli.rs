@@ -23,6 +23,9 @@ pub enum Command {
     /// Descarga el conector de una base de datos
     #[command(hide = true)]
     InstallDriver { driver: String, #[arg(default_value = "")] artifacts: String },
+    /// Runs the IDE's browser, and ends it when the IDE ends
+    #[command(hide = true)]
+    Browser { #[arg(last = true)] argv: Vec<String> },
 }
 
 #[derive(Args, Default)]
@@ -68,6 +71,7 @@ impl Command {
             }
             Command::Install { tool } => tokio::task::block_in_place(|| aide_core::tools::install(&tool))?,
             Command::InstallDriver { driver, artifacts } => tokio::task::block_in_place(|| aide_core::db::install(&driver, &artifacts))?,
+            Command::Browser { argv } => std::process::exit(tokio::task::block_in_place(|| aide_core::browser::guard(&argv))?),
             Command::Serve(args) => {
                 let (app, serve) = bind(config, args.options(&Config::load()?)).await?;
                 write_private(&url_file, &app.url())?;

@@ -1,5 +1,5 @@
-use crate::Shared;
-use aide_core::{config::Settings, db, debug, files, git, history, libraries, lsp, project, run, search, term, tools, Error};
+use crate::{browser, Shared};
+use aide_core::{config::Settings, db, debug, files, git, history, libraries, lsp, project, run, run_types, search, term, tools, Error};
 use axum::{
     extract::{DefaultBodyLimit, Path, Query, State},
     http::StatusCode,
@@ -31,10 +31,10 @@ impl IntoResponse for Failure {
     }
 }
 
-type Reply = Result<Json<Value>, Failure>;
+pub type Reply = Result<Json<Value>, Failure>;
 
 /// Runs engine code, which blocks, away from the threads that serve requests.
-async fn blocking<T, F>(f: F) -> Reply
+pub async fn blocking<T, F>(f: F) -> Reply
 where
     T: Serialize + Send + 'static,
     F: FnOnce() -> aide_core::Result<T> + Send + 'static,
@@ -70,10 +70,16 @@ pub fn routes() -> Router<Shared> {
         .route("/api/debug/plan", get(debug_plan))
         .route("/api/debug/cargo", post(debug_cargo))
         .route("/api/run", get(runnable).post(save_run))
+        .route("/api/run/types", get(run_kinds))
+        .route("/api/run/suggest", get(run_suggest))
+        .route("/api/run/resolve", post(run_resolve))
+        .route("/api/run/listening", get(run_listening))
         .route("/api/git", get(git_status).post(git_action))
         .route("/api/git/original", get(git_original))
         .route("/api/lsp", get(lsp_info))
         .route("/api/db", get(databases).post(database))
+        .route("/api/browser", get(browser::state).post(browser::start))
+        .route("/api/browser/root", post(browser::web_root))
         .route("/api/terms", get(terms).post(new_term))
         .route("/api/terms/{id}", delete(close_term))
         .route("/api/terms/{id}/stop", post(stop_term))
@@ -214,7 +220,7 @@ async fn find(Json(f): Json<Find>) -> Reply {
 async fn runnable(State(app): State<Shared>, Query(q): Query<At>) -> Reply {
     blocking(move || {
         let file = if q.path.is_empty() { None } else { run::for_file(&app.config, &q.root, &q.path)? };
-        Ok(json!({ "file": file, "project": run::for_project(&q.root) }))
+        Ok(json!({ "file": file, "project": run::for_project(&app.config, &q.root)? }))
     })
     .await
 }
@@ -226,7 +232,52 @@ struct SaveRun {
 }
 
 async fn save_run(Json(s): Json<SaveRun>) -> Reply {
-    blocking(move || run::save_custom(&s.root, &s.configs)).await
+    blocking(move || run::save_custom(&s.root, s.configs)).await
+}
+
+async fn run_kinds(Query(q): Query<At>) -> Reply {
+    blocking(move || Ok(json!({ "types": run_types::all(), "detected": run_types::detected(&q.root) }))).await
+}
+
+#[derive(Deserialize)]
+struct Suggest {
+    root: PathBuf,
+    cwd: String,
+    kind: String,
+}
+
+async fn run_suggest(Query(s): Query<Suggest>) -> Reply {
+    blocking(move || Ok(run_types::suggest(&aide_core::resolve(&s.root, &s.cwd)?, &s.kind))).await
+}
+
+#[derive(Deserialize)]
+struct Resolve {
+    root: PathBuf,
+    config: run::RunConfig,
+    #[serde(default)]
+    debug: bool,
+    /// Also how to start it under a debugger.
+    #[serde(default)]
+    plan: bool,
+}
+
+async fn run_resolve(State(app): State<Shared>, Json(r): Json<Resolve>) -> Reply {
+    blocking(move || {
+        let config = run_types::fill(&app.config, &r.root, r.config, r.debug)?;
+        let plan = if r.plan && config.problem.is_none() { Some(debug::for_config(&r.root, &config)?) } else { None };
+        Ok(json!({ "config": config, "plan": plan }))
+    })
+    .await
+}
+
+#[derive(Deserialize)]
+struct Port {
+    port: u16,
+}
+
+/// Whether a server on this machine is ready.
+async fn run_listening(Query(p): Query<Port>) -> Reply {
+    blocking(move || Ok(aide_core::browser::listening(p.port))).await
 }
 
 async fn git_status(Query(q): Query<At>) -> Reply {
@@ -343,11 +394,15 @@ async fn all_tools() -> Reply {
     blocking(|| Ok(tools::list())).await
 }
 
+pub fn own_program() -> aide_core::Result<PathBuf> {
+    let exe = std::env::current_exe()?;
+    // On Linux, a program replaced while running gets this suffix.
+    Ok(exe.to_str().and_then(|e| e.strip_suffix(" (deleted)")).map_or(exe.clone(), PathBuf::from))
+}
+
 /// Runs this program in a terminal of the project, where the user can watch and cancel it.
 fn run_self(app: &Shared, root: &std::path::Path, title: &str, args: Vec<String>) -> aide_core::Result<term::Info> {
-    let exe = std::env::current_exe()?.to_string_lossy().into_owned();
-    // On Linux, a program replaced while running gets this suffix.
-    let argv = [vec![exe.trim_end_matches(" (deleted)").to_owned()], args].concat();
+    let argv = [vec![own_program()?.to_string_lossy().into_owned()], args].concat();
     let spawn: term::Spawn = serde_json::from_value(json!({ "root": root, "title": title, "argv": argv })).map_err(std::io::Error::from)?;
     Ok(app.terminals.spawn(spawn)?.info())
 }

@@ -4,6 +4,7 @@ import { closeDoc, Doc, getDoc, loadDoc, normal, onDocChange, reload, save, save
 import { attempt, confirm, copy, fileIcon, h, icon, iconButton, menu, MenuItem, toast } from './dom';
 import { attach } from './lsp';
 import { editorOptions, onPrefs } from './prefs';
+import type { Preview } from './preview';
 import { fileWindow, solo } from './windows';
 
 type Editor = monaco.editor.IStandaloneCodeEditor;
@@ -11,7 +12,12 @@ interface Diff { original: monaco.editor.ITextModel; modified: monaco.editor.ITe
 /** Something that is not text, in a tab of its own. */
 /** `aside`: files open in the other half, so that the page stays on view. */
 export interface Page { el: HTMLElement; close?: () => void; aside?: boolean }
-interface Tab { id: string; title: string; doc?: Doc; diff?: Diff; page?: Page; sign?: string; el: HTMLElement; view?: monaco.editor.ICodeEditorViewState | null }
+interface Tab { id: string; title: string; doc?: Doc; diff?: Diff; page?: Page; sign?: string; el: HTMLElement; view?: monaco.editor.ICodeEditorViewState | null; mode?: Mode; /** Of the page made from it. */ line?: number }
+/** How a Markdown file is shown. */
+export type Mode = 'code' | 'both' | 'preview';
+const MODES: [Mode, string][] = [['code', 'Código'], ['both', 'Código y vista previa'], ['preview', 'Vista previa']];
+const isMarkdown = (t: Tab | null) => !!t?.doc && !t.diff && t.doc.model.getLanguageId() === 'markdown';
+const usualMode = () => MODES.find(([m]) => m === localStorage.getItem('ai-ide.markdown'))?.[0] ?? 'both';
 
 export const onActive: (() => void)[] = [];
 export const onCursor: (() => void)[] = [];
@@ -36,7 +42,10 @@ class Pane {
   readonly host = h('div', { class: 'editor-host', hidden: true });
   readonly diffHost = h('div', { class: 'editor-host', hidden: true });
   readonly pages = h('div', { class: 'editor-host', hidden: true });
-  readonly el = h('div', { class: 'pane' }, this.strip, this.banner, h('div', { class: 'editor-stack' }, this.empty, this.host, this.diffHost, this.pages));
+  private modes = h('div', { class: 'modes', role: 'group', 'aria-label': 'Cómo ver el archivo', hidden: true }, ...MODES.map(([m, name]) => iconButton(`md-${m}`, name, () => this.setMode(m))));
+  private stack = h('div', { class: 'editor-stack' }, this.empty, this.host, this.diffHost, this.pages);
+  readonly el = h('div', { class: 'pane' }, h('div', { class: 'pane-head' }, this.strip, this.modes), this.banner, this.stack);
+  private preview: Preview | null = null;
   readonly editor: Editor;
   diffEditor: monaco.editor.IStandaloneDiffEditor | null = null;
 
@@ -49,6 +58,8 @@ class Pane {
       ...editorOptions(),
     });
     this.editor.onDidChangeCursorPosition(() => onCursor.forEach((f) => f()));
+    // Side by side needs some width; otherwise one goes above the other.
+    new ResizeObserver(([e]) => this.stack.classList.toggle('narrow', e.contentRect.width < 620)).observe(this.stack);
     this.el.addEventListener('focusin', () => focusPane(this));
     this.el.addEventListener('pointerdown', () => focusPane(this), true);
     extensions.forEach((f) => f(this.editor));
@@ -83,6 +94,7 @@ class Pane {
 
   activate(tab: Tab) {
     if (this.current && !this.current.diff && !this.current.page) this.current.view = this.editor.saveViewState();
+    if (this.current?.mode === 'preview') this.current.line = this.preview?.line();
     this.current = tab;
     for (const t of this.tabs) {
       t.el.classList.toggle('active', t === tab);
@@ -109,10 +121,59 @@ class Pane {
       if (!tab.doc.external) recent = [path, ...recent.filter((p) => p !== path)];
       void attach(tab.doc);
     }
+    this.showMode(tab.line);
     focusPane(this, true);
-    if (!tab.diff && !tab.page) this.editor.focus();
+    if (!tab.diff && !tab.page) this.focus();
     this.showBanner();
     remember();
+  }
+
+  focus() { if (this.current?.mode === 'preview') this.preview?.el.focus(); else this.editor.focus(); }
+
+  setMode(mode: Mode) {
+    const tab = this.current;
+    if (!tab || !isMarkdown(tab)) return;
+    const line = tab.mode === 'preview' ? this.preview?.line() : undefined;
+    tab.mode = mode;
+    localStorage.setItem('ai-ide.markdown', mode); // for the next ones
+    this.showMode(line);
+    if (mode !== 'preview' && line !== undefined) void import('./preview').then((m) => m.toLine(this.editor, line));
+    this.focus();
+    onActive.forEach((f) => f());
+  }
+
+  /** `line`: what to have at the top of the page; without it, the same as the text. */
+  private showMode(line?: number) {
+    const tab = this.current;
+    const mode = isMarkdown(tab) ? (tab!.mode ??= usualMode()) : 'code';
+    this.modes.hidden = !isMarkdown(tab);
+    [...this.modes.children].forEach((b, i) => b.setAttribute('aria-pressed', String(MODES[i][0] === mode)));
+    if (mode === 'code') this.preview?.show(null);
+    else {
+      void import('./preview').then((m) => {
+        if (!this.preview) {
+          this.preview = new m.Preview(this.editor);
+          this.stack.append(this.preview.el);
+        }
+        if (this.current !== tab || tab!.mode !== mode) return;
+        const at = line ?? (mode === 'preview' ? m.topLine(this.editor) : undefined);
+        this.stack.dataset.mode = mode;
+        this.host.hidden = mode === 'preview';
+        this.editor.layout();
+        this.preview.show(tab!.doc!, mode === 'both', at);
+        if (mode === 'preview' && focused === this && (document.activeElement === document.body || this.host.contains(document.activeElement))) this.preview.el.focus();
+      }).catch((e: Error) => toast(e.message, 'error'));
+      return;
+    }
+    this.stack.dataset.mode = mode;
+    if (tab?.doc && !tab.diff) this.host.hidden = false;
+  }
+
+  /** Takes a page without its text to a line. */
+  goTo(line: number) {
+    if (this.current?.mode !== 'preview') return;
+    this.current.line = line;
+    this.showMode(line);
   }
 
   drop(tab: Tab) {
@@ -129,6 +190,7 @@ class Pane {
         this.editor.setModel(null);
         this.host.hidden = this.diffHost.hidden = this.pages.hidden = true;
         this.empty.hidden = false;
+        this.showMode();
         this.showBanner();
         onActive.forEach((f) => f());
       }
@@ -194,6 +256,9 @@ function addPane() {
 focused = addPane();
 
 const allTabs = () => panes.flatMap((p) => p.tabs);
+/** Only for Markdown files; null for the rest. */
+export const activeMode = () => (isMarkdown(focused.current) ? focused.current!.mode ?? null : null);
+export const setMode = (m: Mode) => focused.setMode(m);
 export const activeEditor = () => (focused.current?.diff && focused.diffEditor ? focused.diffEditor.getModifiedEditor() as Editor : focused.editor);
 export const codeEditors = () => panes.map((p) => p.editor);
 
@@ -298,8 +363,9 @@ async function show(uri: string, at?: monaco.IRange) {
   if (at) {
     pane.editor.setSelection(at);
     pane.editor.revealRangeInCenterIfOutsideViewport(at);
+    pane.goTo(at.startLineNumber);
   }
-  pane.editor.focus();
+  pane.focus();
 }
 
 /** Shows a page, making it unless it is open already. */

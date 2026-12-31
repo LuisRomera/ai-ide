@@ -2,16 +2,17 @@ import '@fontsource-variable/jetbrains-mono/wght.css';
 import * as monaco from 'monaco-editor';
 import './languages';
 import './style.css';
-import { api, dirname, project } from './api';
+import { api, dirname, project, type Dependencies } from './api';
 import * as bp from './breakpoints';
 import { commands, execute, handleKey, item, items, keyOf, register, showKey } from './commands';
 import { canRunQuery, consoleHere, databasePanel, loadDatabases, newConnection, pickConnection, runSql, stopSql, sqlRunning } from './database';
 import * as dbg from './debug';
 import { breakpointsDialog, buildTools, debugPanel, evaluateDialog, focusConsole, watchSelection } from './debugpanel';
 import { absolute, allDocs, beforeSave, checkDisk, onDocSaved, reload, saveAll, saveByUser } from './docs';
-import { attempt, confirm, copy, debounce, dialog, h, icon, iconButton, menuUnder, MenuItem, resizer, toast } from './dom';
+import { attempt, confirm, copy, debounce, dialog, h, icon, iconButton, menu, menuUnder, MenuItem, resizer, toast } from './dom';
+import { forgetImports, showFixes } from './fixes';
 import * as git from './git';
-import { hooks, onStatus, restart, states } from './lsp';
+import { dependenciesChanged, filesChanged, hooks, onStatus, restart, states } from './lsp';
 import { menuBar } from './menubar';
 import { palette } from './palette';
 import { branchButton, commitPanel, focusSearch, loadTodos, problemCount, problemsPanel, projectTitle, refreshGit, searchPanel, todoPanel } from './panels';
@@ -22,13 +23,14 @@ import { debugInBrowser, openBrowser } from './browser';
 import { resultsPanel, resultsHooks } from './results';
 import { keymapText, openSettings } from './settings';
 import * as tabs from './tabs';
-import { adopt, focusTerminal, isRunning, openTerminal, restoreTerminals, setOpenLink, setShowTerminals, stopCommand, terminalPanel } from './terminal';
+import { adopt, focusTerminal, isRunning, openTerminal, restoreTerminals, runCommand, setOpenLink, setShowTerminals, stopCommand, terminalPanel } from './terminal';
 import * as tree from './tree';
 import { hierarchy, showUsages, usagesHooks, usagesPanel } from './usages';
 import { chooseProject, goTo, welcome } from './welcome';
 import { desktop, fileWindow, isFull, offerInner, shell, solo, soloLine, toggleFull } from './windows';
 
 const app = document.getElementById('app')!;
+document.body.classList.add('monaco-component'); // what the editor shows outside itself takes its colours from here
 const { activeDoc, activeEditor, activePath } = tabs;
 
 // ---------- Panels ----------
@@ -125,8 +127,9 @@ const paused = () => dbg.paused();
 const trigger = (id: string, args: unknown = null) => () => { const e = activeEditor(); e.focus(); e.trigger('menu', id, args); };
 
 /** A command of the editor. In a menu it works even if the editor lost the focus. */
+const inEditor = () => hasDoc() && (editorFocused() || !!document.querySelector('.menu'));
 const ed = (id: string, name: string, key: string, action: string, args?: unknown) =>
-  ({ id, name, key, run: trigger(action, args), when: () => hasDoc() && (editorFocused() || !!document.querySelector('.menu')) });
+  ({ id, name, key, run: trigger(action, args), when: inEditor });
 const action = (kind: string) => ({ kind, apply: 'never', preferred: false });
 
 const clip = (what: 'cut' | 'copy' | 'paste') => async () => {
@@ -185,6 +188,8 @@ register(
   { id: 'panel-terminal', name: 'Panel Terminal', key: 'Alt+F12', run: toggleTerminal, checked: () => layout.bottom === 'terminal' },
   { id: 'hide-panels', name: 'Ocultar o mostrar todos los paneles', key: 'Ctrl+Shift+F12', run: hidePanels },
   { id: 'fullscreen', name: 'Pantalla completa', key: 'F11', run: toggleFull, native: () => !desktop(), checked: isFull },
+  ...([['code', 'solo el código'], ['both', 'código y vista previa'], ['preview', 'solo la vista previa']] as const).map(([m, name]) => (
+    { id: `md-${m}`, name: `Markdown: ${name}`, run: () => tabs.setMode(m), when: () => !!tabs.activeMode(), checked: () => tabs.activeMode() === m })),
   { id: 'theme', name: 'Cambiar entre tema claro y oscuro', run: () => applyPrefs({ theme: theme() === 'dark' ? 'light' : 'dark' }) },
   { id: 'zoom-in', name: 'Letra más grande', key: 'Alt+Shift+Period', run: zoom(1) }, { id: 'zoom-out', name: 'Letra más pequeña', key: 'Alt+Shift+Comma', run: zoom(-1) }, { id: 'zoom-reset', name: 'Letra de tamaño normal', run: zoom(0) },
   { id: 'wrap', name: 'Ajustar las líneas largas', ...togglePref('wrap') }, { id: 'line-numbers', name: 'Números de línea', ...togglePref('lineNumbers') },
@@ -207,7 +212,8 @@ register(
   ed('bracket', 'Ir a la llave que corresponde', 'Ctrl+Shift+M', 'editor.action.jumpToBracket'),
   { id: 'reveal', name: 'Mostrar el archivo en el proyecto', key: 'Alt+F1', run: () => { showSide('project'); return tree.revealActive(); }, when: editable },
   // Code
-  ed('generate', 'Generar…', 'Alt+Insert', 'editor.action.sourceAction', action('source')), ed('complete', 'Completar', 'Ctrl+Space', 'editor.action.triggerSuggest'), ed('fix', 'Mostrar acciones y arreglos', 'Alt+Enter', 'editor.action.quickFix'),
+  ed('generate', 'Generar…', 'Alt+Insert', 'editor.action.sourceAction', action('source')), ed('complete', 'Completar', 'Ctrl+Space', 'editor.action.triggerSuggest'), { id: 'fix', name: 'Importar o arreglar…', key: 'Alt+Enter', run: () => showFixes(activeEditor()), when: inEditor },
+  { id: 'fix-too', name: 'Importar o arreglar (otro atajo)', key: 'Ctrl+Enter', run: () => showFixes(activeEditor()), when: () => inEditor() && !canRunQuery() },
   ed('comment', 'Comentar la línea', 'Ctrl+Slash', 'editor.action.commentLine'), ed('comment-block', 'Comentar el bloque', 'Ctrl+Shift+Slash', 'editor.action.blockComment'),
   ed('format', 'Dar formato al archivo', 'Ctrl+Alt+L', 'editor.action.formatDocument'), ed('format-selection', 'Dar formato a la selección', '', 'editor.action.formatSelection'),
   ed('imports', 'Organizar las importaciones', 'Ctrl+Alt+O', 'editor.action.organizeImports'), ed('indent', 'Corregir la sangría', 'Ctrl+Alt+I', 'editor.action.reindentselectedlines'),
@@ -274,7 +280,7 @@ const bar = menuBar([
   ['Editar', () => [...items('undo redo - cut copy paste copy-path copy-reference - find replace find-next find-previous find-files replace-files -'),
     sub('Selección y cursores', 'select-all expand shrink column - next-occurrence all-occurrences cursor-above cursor-below'), sub('Líneas y texto', 'duplicate delete-line join new-line sort - upper lower')]],
   ['Ver', () => [sub('Paneles', 'panel-project panel-commit panel-database panel-results panel-usages panel-debug panel-todo panel-git panel-problems panel-terminal - hide-panels'), sub('Apariencia', 'theme - zoom-in zoom-out zoom-reset'),
-    sub('Editor', 'line-numbers wrap whitespace minimap usage-counts inlay'), null, ...items('fullscreen browser - doc peek params - recent')]],
+    sub('Editor', 'line-numbers wrap whitespace minimap usage-counts inlay'), sub('Markdown', 'md-code md-both md-preview'), null, ...items('fullscreen browser - doc peek params - recent')]],
   ['Navegar', () => items('back forward - everywhere go-symbol go-file line structure - definition implementation type usages - callers callees subtypes supertypes - next-problem previous-problem bracket reveal')],
   ['Código', () => [...items('generate complete fix - comment comment-block - format format-selection imports indent - line-up line-down'), sub('Plegar', 'fold unfold fold-all unfold-all')]],
   ['Refactorizar', () => items('refactor - rename extract inline rewrite - rename-file delete-file')],
@@ -351,19 +357,17 @@ const fileExtras = (path: string): (MenuItem | null)[] => [
 
 // The menu of the editor itself.
 tabs.extendEditors((editor) => {
-  const own = (id: string, group: string, order: number) => {
-    const c = commands().find((x) => x.id === id)!;
-    editor.addAction({ id: `ide.${id}`, label: c.name, contextMenuGroupId: group, contextMenuOrder: order, run: () => attempt(c.run) });
-  };
-  own('usages', 'navigation', 1.6);
-  own('callers', 'navigation', 1.7);
-  own('run-file', '2_run', 1);
-  own('debug-file', '2_run', 2);
-  own('sql-run', '2_run', 0);
-  own('evaluate', '2_run', 3);
-  own('watch', '2_run', 4);
-  own('blame', '3_git', 1);
-  own('file-log', '3_git', 2);
+  editor.updateOptions({ contextmenu: false }); // that of Monaco has other names and shortcuts
+  editor.onContextMenu((e) => {
+    const T = monaco.editor.MouseTargetType;
+    const at = e.target.position;
+    if (!editor.getModel() || [T.GUTTER_GLYPH_MARGIN, T.GUTTER_LINE_NUMBERS, T.SCROLLBAR, T.OVERLAY_WIDGET].includes(e.target.type)) return;
+    e.event.preventDefault();
+    if (at && !editor.getSelection()?.containsPosition(at)) editor.setPosition(at);
+    editor.focus();
+    const usable = (ids: string) => { const list = items(ids).filter((i) => !i?.disabled); return list.filter((i, n) => i || (n > 0 && list[n - 1] && n < list.length - 1)); };
+    menu(e.event.browserEvent.clientX, e.event.browserEvent.clientY, usable('fix - definition implementation type usages callers - rename refactor format comment - cut copy paste - sql-run run-file debug-file evaluate watch - blame file-log'));
+  });
 });
 
 setOpenLink(openBrowser);
@@ -448,7 +452,10 @@ function connectWatcher() {
     if (back) attempt(reloadAll);
   };
   watcher.onmessage = (e) => {
-    const changed = new Set<string>(JSON.parse(e.data).changed);
+    const message = JSON.parse(e.data) as { changed: string[]; files?: Record<string, boolean>; dependencies?: Dependencies };
+    if (message.dependencies) return newDependencies(message.dependencies);
+    filesChanged(message.files ?? {});
+    const changed = new Set<string>(message.changed);
     refreshGitSoon();
     const dirs = [...changed].filter((d) => !d.startsWith('.git/') && d !== '.git');
     if (dirs.length) attempt(() => Promise.all([tree.refreshDirs(dirs), checkDisk(changed)]));
@@ -457,6 +464,15 @@ function connectWatcher() {
     offline.hidden = false;
     setTimeout(connectWatcher, 2000);
   };
+}
+/** What is new can be imported and completed at once, if it is installed. */
+function newDependencies(d: Dependencies) {
+  forgetImports();
+  dependenciesChanged(d.changed);
+  for (const m of d.missing) {
+    const names = m.names.length > 3 ? `${m.names.slice(0, 3).join(', ')} y ${m.names.length - 3} más` : m.names.join(', ');
+    toast(`${m.file} pide ${names}, que no está instalado.`, 'info', { label: 'Instalar', run: () => runCommand('Instalar dependencias', m.command, m.cwd) });
+  }
 }
 const refreshGitSoon = debounce(300, () => { refreshGit().catch(() => {}); });
 

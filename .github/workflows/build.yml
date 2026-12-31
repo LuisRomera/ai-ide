@@ -33,7 +33,12 @@ jobs:
       - run: npm ci && npm run build
         working-directory: ui
       - if: ${{ !matrix.cross }}
-        run: cargo clippy --all-targets -- -D warnings && cargo test
+        run: (cargo clippy --all-targets -- -D warnings && cargo test --no-fail-fast) 2>&1 | tee check.log
+      # The log needs signing in; what is said here does not.
+      - if: failure()
+        run: |
+          [ -f check.log ] || exit 0
+          grep -E -A8 '^error|panicked at|^test .*FAILED|^failures:' check.log | head -c 3500 | awk 'BEGIN { printf "::error title=Checks::" } { sub(/\r$/, ""); gsub(/%/, "%25"); printf "%s%%0A", $0 } END { print "" }'
       - run: cargo build --release --target ${{ matrix.target }}
       - run: npx --yes @tauri-apps/cli@2 build --target ${{ matrix.target }}
         working-directory: crates/desktop

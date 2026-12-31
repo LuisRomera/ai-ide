@@ -25,6 +25,8 @@ const markdown = (v: Json): monaco.IMarkdownString[] => list(v).map((m) => ({
 }));
 
 /** Diagnostics of every file, including those not open, by URI. */
+/** As the servers gave them: some need theirs back to offer a fix. */
+const given = new Map<string, Json[]>();
 export const diagnostics = new Map<string, monaco.editor.IMarkerData[]>();
 export const onDiagnostics: (() => void)[] = [];
 export const onStatus: (() => void)[] = [];
@@ -92,12 +94,24 @@ export async function clientFor(language: string): Promise<Client | null> {
   return c;
 }
 
+/** Files that others made, changed or deleted: whether each still exists. */
+export function filesChanged(files: Record<string, boolean>) {
+  const changes = Object.entries(files).map(([path, there]) => ({ uri: monaco.Uri.file(path).toString(), type: there ? 2 : 3 }));
+  if (changes.length) for (const c of new Set(clients.values())) c?.changedOutside(changes);
+}
+/** Something was added to what the project depends on, so that servers look again. */
+export function dependenciesChanged(paths: string[]) {
+  const uris = paths.map((p) => monaco.Uri.file(p).toString());
+  for (const c of new Set(clients.values())) c?.dependencies(uris);
+}
+
 /** Forgets which servers are installed and starts them again. */
 export function restart() {
   for (const c of new Set(clients.values())) c.close();
   clients.clear();
   lookups.clear();
   states.clear();
+  given.clear();
   diagnostics.clear();
   onDiagnostics.forEach((f) => f());
   onStatus.forEach((f) => f());
@@ -157,6 +171,13 @@ async function toEdit(edit: Json): Promise<monaco.languages.WorkspaceEdit> {
     }))),
   };
 }
+
+/** What servers say when something can be imported. */
+const inSpanish = (title: string) => title
+  .replace(/^Add import from (.+)$/, 'Importar de $1').replace(/^Update import from (.+)$/, 'Añadir a lo que se importa de $1').replace(/^Add all missing imports$/, 'Importar todo lo que falta')
+  .replace(/^Import '(.+?)' \((.+)\)$/, 'Importar $1 de $2').replace(/^Add import: (.+)$/, 'Importar $1').replace(/^Import `(.+)`$/, 'Importar $1')
+  .replace(/^Include ([<"][^>"]+[>"])(?: for symbol .+)?$/, 'Incluir $1');
+export const isImport = (a: { title: string }) => /^(Importar|Incluir|Añadir a lo que se importa) /.test(a.title);
 
 export class Client {
   readonly ready: Promise<void>;
@@ -244,6 +265,7 @@ export class Client {
         code: d.code === undefined ? undefined : String(d.code),
         tags: d.tags,
       }));
+      given.set(uri, p.diagnostics);
       if (markers.length) diagnostics.set(uri, markers);
       else diagnostics.delete(uri);
       const model = monaco.editor.getModel(monaco.Uri.parse(uri));
@@ -361,6 +383,19 @@ export class Client {
     if (doc.path.endsWith('.tsx')) return 'typescriptreact';
     if (doc.path.endsWith('.jsx')) return 'javascriptreact';
     return id === 'shell' ? 'shellscript' : id;
+  }
+
+  changedOutside(changes: { uri: string; type: number }[]) {
+    if (!this.closed) this.ready.then(() => this.notify('workspace/didChangeWatchedFiles', { changes }), () => {});
+  }
+
+  dependencies(uris: string[]) {
+    this.changedOutside(uris.map((uri) => ({ uri, type: 2 })));
+    const some = (re: RegExp) => uris.filter((u) => re.test(u));
+    this.ready.then(() => {
+      for (const uri of some(/\/(pom\.xml|[^/]+\.gradle(\.kts)?)$/)) if (this.info.languages.includes('java')) this.notify('java/projectConfigurationUpdate', { uri });
+      if (this.info.languages.includes('rust') && some(/\/Cargo\.(toml|lock)$/).length) void this.quiet('rust-analyzer/reloadWorkspace', null);
+    }, () => {});
   }
 
   saved(doc: Doc) {
@@ -556,27 +591,7 @@ export class Client {
     }));
 
     add(c.codeActionProvider, () => L.registerCodeActionProvider(sel, {
-      provideCodeActions: async (m, r, context, t) => {
-        const found = list<Json>(await this.quiet('textDocument/codeAction', {
-          textDocument: { uri: rawUri(m.uri.toString()) },
-          range: fromRange(r),
-          context: {
-            diagnostics: context.markers.map((k) => ({
-              range: fromRange(k), message: k.message, source: k.source, code: typeof k.code === 'string' ? k.code : undefined,
-              severity: { 8: 1, 4: 2, 2: 3, 1: 4 }[k.severity as number],
-            })),
-            only: context.only ? [context.only] : undefined,
-          },
-        }, t));
-        return {
-          dispose() {},
-          actions: found.filter((a) => !a.disabled).map((a) => ({
-            title: a.title, kind: a.kind, isPreferred: a.isPreferred,
-            command: typeof a.command === 'string' ? this.command(a) : a.command && this.command(a.command),
-            ...{ lsp: a },
-          })),
-        };
-      },
+      provideCodeActions: async (m, r, context, t) => ({ dispose() {}, actions: await this.actions(m, r, context.markers, context.only, t) }),
       resolveCodeAction: async (action, t) => {
         let a = (action as Json).lsp;
         if (!a.edit && c.codeActionProvider.resolveProvider && typeof a.command !== 'string') a = await this.request('codeAction/resolve', a, t);
@@ -584,6 +599,39 @@ export class Client {
         return action;
       },
     }));
+  }
+
+  /** The fixes and refactorings for a place, with what is wrong there. */
+  async actions(m: monaco.editor.ITextModel, r: monaco.IRange, markers: monaco.editor.IMarkerData[], only?: string, t?: monaco.CancellationToken): Promise<monaco.languages.CodeAction[]> {
+    if (!this.caps.codeActionProvider) return [];
+    const uri = m.uri.toString();
+    const own = given.get(uri) ?? [];
+    const found = list<Json>(await this.quiet('textDocument/codeAction', {
+      textDocument: { uri: rawUri(uri) },
+      range: fromRange(r),
+      context: {
+        diagnostics: markers.map((k) => own.find((d) => d.message === k.message && monaco.Range.equalsRange(toRange(d.range), k))).filter(Boolean),
+        only: only ? [only] : undefined,
+      },
+    }, t));
+    return found.filter((a) => !a.disabled).map((a) => ({
+      title: inSpanish(a.title), kind: a.kind, isPreferred: a.isPreferred,
+      command: typeof a.command === 'string' ? this.command(a) : a.command && this.command(a.command),
+      ...{ lsp: a },
+    }));
+  }
+
+  /** Does what an action says. */
+  async act(action: monaco.languages.CodeAction) {
+    let a = (action as Json).lsp;
+    const run = async (c: Json) => {
+      if (c.command === 'java.apply.workspaceEdit') await applyEdit(c.arguments[0]);
+      else await this.request('workspace/executeCommand', { command: c.command, arguments: c.arguments });
+    };
+    if (typeof a.command === 'string') return run(a);
+    if (!a.edit && this.caps.codeActionProvider.resolveProvider) a = await this.request('codeAction/resolve', a);
+    if (a.edit) await applyEdit(a.edit);
+    if (a.command) await run(a.command);
   }
 
   /** Whether the server offers something, such as `callHierarchyProvider`. */

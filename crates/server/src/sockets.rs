@@ -1,5 +1,5 @@
 use crate::Shared;
-use aide_core::{debug, lsp, relative, resolve, term::Session, tools};
+use aide_core::{debug, dependencies, lsp, relative, resolve, term::Session, tools};
 use axum::{
     extract::{ws::{Message, Utf8Bytes, WebSocket}, Path, Query, State, WebSocketUpgrade},
     http::StatusCode,
@@ -335,8 +335,31 @@ async fn watch_loop(mut socket: WebSocket, root: PathBuf) -> anyhow::Result<()> 
         }
     })?;
     let mut watched: HashSet<String> = HashSet::new();
+    // What the project depends on is watched too, wherever it is.
+    let look = |root: &PathBuf| { let root = root.clone(); tokio::task::spawn_blocking(move || dependencies::snapshot(&root)) };
+    let mut known = look(&root).await?;
+    for d in &known.dirs {
+        let _ = watcher.watch(d, RecursiveMode::NonRecursive);
+    }
+    let mut again: Option<tokio::time::Instant> = None;
     loop {
         tokio::select! {
+            // Once it is quiet: installing takes a while, and touches a lot.
+            () = tokio::time::sleep_until(again.unwrap_or_else(tokio::time::Instant::now)), if again.is_some() => {
+                again = None;
+                let now = look(&root).await?;
+                // Again also the old ones: some may have been made anew.
+                for d in &now.dirs {
+                    let _ = watcher.watch(d, RecursiveMode::NonRecursive);
+                }
+                let (old, new, at) = (std::mem::replace(&mut known, now.clone()), now, root.clone());
+                let change = tokio::task::spawn_blocking(move || dependencies::compare(&at, &old, &new)).await?;
+                if let Some(c) = change {
+                    if socket.send(text(json!({ "changed": [], "dependencies": c }))).await.is_err() {
+                        return Ok(());
+                    }
+                }
+            }
             path = rx.recv() => {
                 let Some(path) = path else { return Ok(()) };
                 let mut paths = vec![path];
@@ -345,6 +368,11 @@ async fn watch_loop(mut socket: WebSocket, root: PathBuf) -> anyhow::Result<()> 
                 while let Ok(p) = rx.try_recv() {
                     paths.push(p);
                 }
+                if paths.iter().any(|p| known.concerns(p)) {
+                    again = Some(tokio::time::Instant::now() + Duration::from_millis(1200));
+                }
+                // Files that appear or go, for the language servers.
+                let files: BTreeMap<String, bool> = paths.iter().filter(|p| p.starts_with(&root) && p.extension().is_some() && !p.is_dir()).take(300).map(|p| (p.to_string_lossy().into_owned(), p.exists())).collect();
                 let dirs: BTreeSet<String> = paths
                     .iter()
                     .filter(|p| !p.file_name().is_some_and(|n| {
@@ -354,7 +382,7 @@ async fn watch_loop(mut socket: WebSocket, root: PathBuf) -> anyhow::Result<()> 
                     .filter_map(|p| p.parent())
                     .map(|p| relative(&root, p))
                     .collect();
-                if !dirs.is_empty() && socket.send(text(json!({ "changed": dirs }))).await.is_err() {
+                if !dirs.is_empty() && socket.send(text(json!({ "changed": dirs, "files": files }))).await.is_err() {
                     return Ok(());
                 }
             }
@@ -363,7 +391,7 @@ async fn watch_loop(mut socket: WebSocket, root: PathBuf) -> anyhow::Result<()> 
                 let Message::Text(t) = msg else { continue };
                 let Ok(wanted) = serde_json::from_str::<HashSet<String>>(&t) else { continue };
                 for d in watched.difference(&wanted) {
-                    if let Ok(p) = resolve(&root, d) {
+                    if let Some(p) = resolve(&root, d).ok().filter(|p| !known.dirs.contains(p)) {
                         let _ = watcher.unwatch(&p);
                     }
                 }

@@ -1,12 +1,15 @@
 //! IDE engine: everything that touches the machine, with no knowledge of HTTP or UI.
 
+pub mod autoimport;
 pub mod browser;
 pub mod config;
 pub mod db;
 pub mod debug;
+pub mod dependencies;
 pub mod files;
 pub mod git;
 pub mod history;
+pub mod imports;
 pub mod libraries;
 pub mod lsp;
 pub mod project;

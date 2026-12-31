@@ -178,15 +178,27 @@ pub fn create(root: &Path, folder: &str, name: &str, base: &str, install: bool) 
     Ok(needs.map_or(make.clone(), |n| format!("{make} && {add} {n}")))
 }
 
+/// Where the packages of the environment of a folder are, without running it.
+pub fn packages(root: &Path, dir: &Path) -> Vec<PathBuf> {
+    let Some(env) = environment(root, dir).and_then(|exe| Some(exe.parent()?.parent()?.to_owned())) else { return vec![] };
+    let versions = fs::read_dir(env.join("lib")).into_iter().flatten().flatten().map(|e| e.path().join("site-packages"));
+    versions.chain([env.join("Lib/site-packages")]).filter(|p| p.is_dir()).collect()
+}
+
 pub fn interpreter(root: &Path, dir: &Path) -> Option<PathBuf> {
     environment(root, dir).or_else(|| tools::which(DEFAULT))
 }
 
 /// Where programs find the project's own modules: the subproject they are in and the project
 /// root, with their `src` folders. Like other IDEs, so that `import app` works from any file.
-pub fn search_path(root: &Path, dir: &Path) -> String {
+pub(crate) fn own_paths(root: &Path, dir: &Path) -> Vec<PathBuf> {
     let own = dir.ancestors().take_while(|d| *d != root && d.starts_with(root)).find(|d| is_project(d));
-    let mut paths: Vec<PathBuf> = own.into_iter().chain([root]).flat_map(|d| [d.to_path_buf(), d.join("src")]).filter(|d| d.is_dir()).collect();
+    own.into_iter().chain([root]).flat_map(|d| [d.to_path_buf(), d.join("src")]).filter(|d| d.is_dir()).collect()
+}
+
+/// The same, as `PYTHONPATH` wants it.
+pub fn search_path(root: &Path, dir: &Path) -> String {
+    let mut paths = own_paths(root, dir);
     if let Some(old) = std::env::var_os("PYTHONPATH") {
         paths.extend(std::env::split_paths(&old));
     }

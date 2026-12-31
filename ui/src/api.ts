@@ -7,6 +7,12 @@ export interface RunConfig {
 }
 export interface ProjectSettings { python: string; pythons?: Record<string, string>; plain_terminal?: boolean }
 /** `value` is what the settings keep. */
+/** What to write to import a name, and where. */
+export interface Offer { label: string; source: 'project' | 'standard' | 'library'; line: number; column: number; text: string }
+/** Something that changed in what the project depends on, and what is asked for but not installed. */
+export interface Dependencies { changed: string[]; missing: { file: string; names: string[]; cwd: string; command: string }[] }
+/** `from module import name`; without a name, `import module as alias`. */
+export interface PythonImport { module: string; name: string; alias: string; source: 'project' | 'standard' | 'library' }
 export interface PythonEnv { kind: 'venv' | 'conda' | 'system'; dir: string; exe: string; version: string; value: string }
 export interface RunField { id: string; label: string; kind: 'text' | 'raw' | 'number' | 'file' | 'dir' | 'check' | 'select' | 'list'; value?: string; hint?: string; ext?: string; suggest?: string; options?: string[]; required: boolean }
 export interface RunType { id: string; name: string; group: string; icon: string; fields: RunField[]; url: string | null; open: boolean; debug: 'browser' | 'both' | 'java' | 'main' | 'each' | 'none' | null }
@@ -101,6 +107,8 @@ export const api = {
   history: (path: string) => call<{ time: number }[]>('GET', query('/api/history', { root: root(), path })),
   historyFile: (path: string, time: number) => call<string>('GET', query('/api/history/file', { root: root(), path, time: String(time) })),
   python: () => call<{ settings: ProjectSettings; envs: PythonEnv[]; folders: { path: string; requirements: string | null }[] }>('GET', query('/api/python', { root: root(), path: '' })),
+  imports: (path: string, name: string, text: string) => call<Offer[]>('POST', '/api/imports', { root: root(), path, name, text }),
+  pythonImports: (path: string, name: string) => call<PythonImport[]>('GET', query('/api/python/imports', { root: root(), path, name })),
   pythonCurrent: (path: string) => call<{ folder: string; env: PythonEnv | null }>('GET', query('/api/python/current', { root: root(), path })),
   /** Gives the command that creates it. */
   createPython: (folder: string, name: string, base: string, install: boolean) => call<string>('POST', '/api/python', { root: root(), folder, name, base, install }),

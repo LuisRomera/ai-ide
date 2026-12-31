@@ -28,6 +28,12 @@ terminales y su depuración. Clic derecho en la pestaña de un archivo, «Abrir 
 se puede pasar un proyecto entero a otra ventana. F11, o el botón junto a Ajustes, pone la ventana a
 pantalla completa.
 
+## Markdown
+
+Los `.md` se abren con el código a un lado y la vista previa al otro. Los tres botones a la derecha de las
+pestañas cambian entre código, ambos y vista previa, y se recuerda el último. Los dos lados se desplazan a
+la vez, y los enlaces a otros archivos del proyecto se abren en el IDE.
+
 ## Ejecutar cualquier lenguaje
 
 Mayús+F10 ejecuta el archivo actual. Hay más de 50 lenguajes predefinidos, y el compilador o
@@ -37,7 +43,8 @@ de Cargo, npm, Maven, Gradle, Go, .NET, CMake, Make y otros.
 - **Configuraciones:** «Editar configuraciones» ofrece 93 tipos de lenguajes, frameworks, pruebas y
   herramientas (Python, Java, Vite, Next.js, Angular, Spring Boot, Django, FastAPI, pytest, JUnit,
   Docker Compose…), primero los que detecta en el proyecto. Cada uno pide lo suyo (puerto, perfil,
-  argumentos, módulo) y enseña el comando que resulta. También tienen variables de entorno, un comando
+  argumentos, módulo) y enseña el comando que resulta. También tienen variables de entorno
+  (`CLAVE=valor;OTRA=valor`, o en una tabla con el botón de al lado; se puede pegar un `.env`), un comando
   previo y «Varias a la vez». Se guardan en `.ai-ide/run.json`.
 - **Webs:** al ejecutar Vite, Next.js y demás, la página se abre en el navegador del IDE cuando el
   servidor está listo; con Depurar, además, conectada al depurador.
@@ -58,6 +65,16 @@ lenguajes, la barra de estado indica qué instalar.
 - **Ctrl+clic** o Ctrl+B va a la definición, también dentro de las librerías. Sobre la propia
   definición, lleva a donde se usa.
 - **Alt+F7** lista los usos; **Ctrl+Alt+H**, quién llama a una función; **Ctrl+H**, quién hereda.
+- **Alt+Intro**, o Ctrl+Intro (⌘+Intro en Mac), importa la clase o función que falta y ofrece los demás
+  arreglos. También sale al dejar el ratón encima del nombre subrayado. En Python se elige entre `from x
+  import y` e `import x`, arriba del archivo o solo en la función, y busca en el proyecto, en la
+  biblioteca estándar y en los paquetes del entorno.
+- **Importar en cualquier lenguaje**: si el servidor del lenguaje no ofrece el import, o no hay servidor, lo
+  busca el propio IDE en el proyecto y en sus bibliotecas: Java, Kotlin, Scala, Groovy, C#, F#, PHP, Go, C, C++,
+  JavaScript, TypeScript, Vue, Svelte, Ruby, Dart, Elixir, Haskell, Lua, Zig, Rust, Swift, Perl y Protobuf.
+- **Dependencias nuevas**: al instalar una, o al cambiar `package.json`, `requirements.txt`, `pom.xml`,
+  `build.gradle`, `Cargo.toml`, `go.mod`, `composer.json`…, se puede importar sin reiniciar nada. Si `package.json`,
+  `requirements.txt` o `composer.json` piden algo que no está instalado, el IDE ofrece instalarlo.
 - **Bibliotecas externas**, en el árbol del proyecto, muestra el código de Python y sus paquetes, el
   JDK, los `.jar` de Maven y Gradle, Cargo y Go. Son de solo lectura.
 

@@ -306,7 +306,7 @@ mod tests {
             fs::create_dir_all(r.join(f).parent().unwrap()).unwrap();
             fs::write(r.join(f), "").unwrap();
         }
-        let dir = |d: &str| r.join(d).to_string_lossy().into_owned();
+        let dir = |d: &str| r.join(d).components().collect::<std::path::PathBuf>().to_string_lossy().into_owned();
         assert_eq!(web_root(r, &["/src/main.ts".into(), "/@vite/client".into()]), WebRoot { dir: dir("apps/web"), sure: true });
         assert_eq!(web_root(r, &["/bundle.js".into(), "/../../etc/passwd".into()]), WebRoot { dir: dir("apps/web"), sure: false });
         fs::remove_file(r.join("apps/web/index.html")).unwrap();

@@ -1,5 +1,6 @@
 import { api, basename, dirname, RunConfig, RunField, RunType } from './api';
 import { debounce, dialog, h, iconButton } from './dom';
+import { envEditor } from './envvars';
 
 let catalogue: Map<string, RunType> | null = null;
 export async function runTypes() {
@@ -57,6 +58,7 @@ export async function editRuns(configs: RunConfig[], chosen: string): Promise<Ru
     if (next) { e.preventDefault(); select(next); }
   });
   function select(i: Item | null) {
+    envProblem = () => '';
     current = i;
     drawList();
     if (i) form(i); else choose();
@@ -117,6 +119,7 @@ export async function editRuns(configs: RunConfig[], chosen: string): Promise<Ru
   // ---------- The fields ----------
 
   let serial = 0;
+  let envProblem = () => '';
   function form(item: Item) {
     const { c } = item;
     const t = types.get(c.type);
@@ -191,8 +194,8 @@ export async function editRuns(configs: RunConfig[], chosen: string): Promise<Ru
       const wide = ['raw', 'list', 'file'].includes(f.kind);
       return h(f.kind === 'list' ? 'div' : 'label', { class: wide ? 'wide' : '' }, h('span', {}, f.label), control);
     };
-    const env = h('textarea', { rows: '2', class: 'mono', 'aria-label': 'Variables de entorno', placeholder: 'CLAVE=valor, una en cada línea', spellcheck: 'false', value: Object.entries(c.env).map(([k, v]) => `${k}=${v}`).join('\n'),
-      oninput: () => { c.env = Object.fromEntries(env.value.split('\n').map((l) => l.trim()).filter((l) => l && !l.startsWith('#')).map((l) => { const at = l.indexOf('='); return at < 0 ? [l, ''] : [l.slice(0, at).trim(), l.slice(at + 1).trim()]; })); later(); } });
+    const env = envEditor(c.env, (v) => { c.env = v; later(); });
+    envProblem = env.problem;
     const open = h('input', { type: 'checkbox', checked: c.values.open ? c.values.open === 'true' : t?.open, onchange: () => { c.values.open = String(open.checked); } });
     const runs = !['compound', 'web'].includes(c.type);
     page.replaceChildren(
@@ -203,7 +206,7 @@ export async function editRuns(configs: RunConfig[], chosen: string): Promise<Ru
         t?.url && runs ? h('label', { class: 'check wide' }, open, 'Abrir la página en el navegador del IDE') : null,
         ...(runs ? [
           h('label', { class: 'wide' }, h('span', {}, 'Carpeta de trabajo'), input('Carpeta de trabajo', c.cwd, (v) => { c.cwd = v.trim().replace(/^\/+|\/+$/g, ''); }, { mono: true, hint: 'la del proyecto', options: () => folders })),
-          h('label', { class: 'wide' }, h('span', {}, 'Variables de entorno'), env),
+          h('div', { class: 'wide' }, h('span', {}, 'Variables de entorno'), env.el),
           h('label', { class: 'wide' }, h('span', {}, 'Antes de ejecutar'), input('Antes de ejecutar', c.before, (v) => { c.before = v.trim(); }, { mono: true, hint: 'un comando que tiene que terminar bien, p. ej. npm install' })),
         ] : [])),
       h('div', { class: 'runs-label' }, 'Lo que se ejecuta'), preview);
@@ -217,6 +220,8 @@ export async function editRuns(configs: RunConfig[], chosen: string): Promise<Ru
       h('div', { class: 'runs-side' }, h('div', { class: 'runs-tools' }, addButton, h('span', { class: 'spacer' }), copyButton, removeButton), list,
         h('p', { class: 'muted' }, 'Se guardan en .ai-ide/run.json, dentro del proyecto.')), page)],
     submit: async () => {
+      const problem = envProblem();
+      if (problem) throw new Error(problem);
       saved = items.map((i) => ({ ...i.c, name: i.c.name.trim() }));
       const wrong = items.find((_, at) => !saved[at].name || saved.some((o, k) => k < at && o.name === saved[at].name));
       if (wrong) {

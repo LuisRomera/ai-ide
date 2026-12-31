@@ -218,8 +218,10 @@ dialog.palette { padding: 0; width: min(620px, 94vw); margin-top: 12vh; max-heig
 .pane { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column }
 .pane + .pane { border-left: 1px solid var(--border) }
 .column > .pane + .pane { border-left: 0; border-top: 1px solid var(--border) }
-.pane > .tabs { flex: none; border-bottom: 1px solid var(--border) }
-.pane > .tabs:empty { display: none }
+.pane-head { flex: none; display: flex; align-items: center; border-bottom: 1px solid var(--border) }
+.pane-head:has(> .tabs:empty) { display: none }
+.modes { display: flex; gap: 2px; padding: 0 6px; flex: none }
+.modes [aria-pressed='true'] { background: var(--selected); color: var(--text) }
 .pane:not(.focused) + .pane .tab.active, .pane:not(.focused):not(:last-child) .tab.active { border-bottom-color: var(--border) }
 .pane.focused .tab.active, .pane:only-child .tab.active { border-bottom-color: var(--accent) !important }
 
@@ -416,3 +418,29 @@ dialog form > label.env-folder { display: flex; align-items: center; gap: 8px; m
 .projects-frames { flex: 1; position: relative; min-height: 0; overflow: hidden } .projects-frames iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0 }
 .projects-frames .away { visibility: hidden; left: -200vw; right: auto }
 .solo > .menu-row, .solo > .top, .solo .strip { display: none }
+
+/* Markdown */
+.md-view { position: absolute; inset: 0; overflow: auto; background: var(--bg); contain: strict; outline-offset: -2px }
+.editor-stack:not([data-mode='both'], [data-mode='preview']) > .md-view { display: none }
+[data-mode='both'] > .md-view { left: 50%; border-left: 1px solid var(--border) } [data-mode='both'] > .editor-host { right: 50% }
+.narrow[data-mode='both'] > .md-view { left: 0; top: 50%; border-left: 0; border-top: 1px solid var(--border) } .narrow[data-mode='both'] > .editor-host { right: 0; bottom: 50% }
+.md { max-width: 860px; margin: 0 auto; padding: 20px 28px 40px; font-size: 15px; line-height: 1.6; overflow-wrap: break-word; user-select: text }
+.md > span[data-line], .md span[data-line] { position: absolute }
+.md :is(h1, h2, h3, h4, h5, h6) { margin: 1.4em 0 .6em; line-height: 1.25; font-weight: 600 } .md > span:first-child + * { margin-top: 0 }
+.md h1 { font-size: 1.9em } .md h2 { font-size: 1.45em } .md h3 { font-size: 1.2em } .md :is(h4, h5, h6) { font-size: 1em } .md h6 { color: var(--muted) }
+.md :is(h1, h2) { padding-bottom: .3em; border-bottom: 1px solid var(--border) }
+.md :is(p, ul, ol, table, pre, blockquote, details, dl) { margin: 0 0 1em } .md :is(ul, ol) { padding-left: 2em } .md li > :is(ul, ol) { margin: 0 } .md li + li { margin-top: .25em }
+.md li:has(> input), .md li:has(> p > input) { list-style: none } .md li input { margin: 0 .5em 0 -1.4em; vertical-align: middle }
+.md a { color: var(--git-modified); text-decoration: none } .md a:hover { text-decoration: underline }
+.md code, .md kbd, .md samp { font: .87em 'JetBrains Mono Variable', monospace; background: var(--hover); border-radius: 4px; padding: .15em .4em }
+.md kbd { border: 1px solid var(--border) } .md pre { background: var(--panel); border: 1px solid var(--border); border-radius: 6px; padding: 12px 14px; overflow: auto; line-height: 1.5 }
+.md pre code { background: none; padding: 0; white-space: pre }
+.md blockquote { padding: 0 1em; border-left: 3px solid var(--border); color: var(--muted) } .md blockquote > :last-child { margin-bottom: 0 }
+.md table { display: block; width: max-content; max-width: 100%; overflow: auto; border-collapse: collapse } .md :is(th, td) { border: 1px solid var(--border); padding: 5px 12px } .md th { background: var(--panel) }
+.md img { max-width: 100%; vertical-align: middle } .md hr { border: 0; border-top: 1px solid var(--border); margin: 1.6em 0 } .md summary { cursor: pointer; padding: 0; list-style: disclosure-closed inside } .md details[open] > summary { list-style-type: disclosure-open }
+
+/* Environment variables */
+.env-vars { display: grid; gap: 6px } .env-line { display: flex; gap: 6px; align-items: center } .env-line input { flex: 1 } .env-line [aria-pressed='true'] { background: var(--selected); color: var(--text) }
+.env-table { max-height: 210px; overflow: auto; border: 1px solid var(--input-border); border-radius: 5px }
+.env-row { display: grid; grid-template-columns: 2fr 3fr auto; align-items: center } .env-row + .env-row { border-top: 1px solid var(--border) }
+.env-row input { border: 0; border-radius: 0; background: none; width: 100% } .env-row input + input { border-left: 1px solid var(--border) } .env-row [aria-invalid] { color: var(--error); box-shadow: inset 2px 0 var(--error) } .env-row button:disabled { visibility: hidden }

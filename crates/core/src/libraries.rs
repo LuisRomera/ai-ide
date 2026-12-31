@@ -58,10 +58,14 @@ fn slashes(p: &Path) -> String {
     if cfg!(windows) { s.replace('\\', "/") } else { s.into_owned() }
 }
 
-fn python(root: &Path, exe: &Path, out: &mut Vec<Library>) {
+/// Its version, its standard library and where it looks for modules.
+pub(crate) fn python_paths(root: &Path, exe: &Path) -> Option<(String, PathBuf, Vec<PathBuf>)> {
     let script = "import sys,json,sysconfig;print(json.dumps([sys.version.split()[0],sysconfig.get_path('stdlib'),sys.path]))";
-    let Some(text) = output(exe, &["-I", "-c", script], root) else { return };
-    let Ok((version, stdlib, paths)) = serde_json::from_str::<(String, PathBuf, Vec<PathBuf>)>(&text) else { return };
+    serde_json::from_str(&output(exe, &["-I", "-c", script], root)?).ok()
+}
+
+fn python(root: &Path, exe: &Path, out: &mut Vec<Library>) {
+    let Some((version, stdlib, paths)) = python_paths(root, exe) else { return };
     // Say which environment it is when it belongs to the project.
     let group = match exe.strip_prefix(root).ok().and_then(|p| p.ancestors().nth(2)) {
         Some(env) => format!("Python {version} ({})", env.display()),

@@ -36,6 +36,16 @@ pub fn list(root: &Path, rel: &str) -> Result<Vec<Entry>> {
     Ok(out)
 }
 
+/// A file as it is, such as an image.
+pub fn bytes(root: &Path, rel: &str) -> Result<Vec<u8>> {
+    let path = resolve(root, rel)?;
+    let meta = fs::metadata(&path).map_err(|e| not_found(e, rel))?;
+    if !meta.is_file() || meta.len() > MAX_FILE {
+        return invalid(format!("No se puede leer: {rel}"));
+    }
+    Ok(fs::read(&path)?)
+}
+
 pub fn read(root: &Path, rel: &str) -> Result<FileContent> {
     let path = resolve(root, rel)?;
     let meta = fs::metadata(&path).map_err(|e| not_found(e, rel))?;

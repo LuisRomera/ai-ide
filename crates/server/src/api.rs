@@ -1,8 +1,8 @@
 use crate::{browser, Shared};
-use aide_core::{config::Settings, db, debug, files, git, history, libraries, lsp, project, python, run, run_types, search, term, tools, Error};
+use aide_core::{autoimport, config::Settings, db, debug, files, git, history, imports, libraries, lsp, project, python, run, run_types, search, term, tools, Error};
 use axum::{
     extract::{DefaultBodyLimit, Path, Query, State},
-    http::StatusCode,
+    http::{header, StatusCode},
     response::{IntoResponse, Response},
     routing::{delete, get, post},
     Json, Router,
@@ -54,6 +54,7 @@ pub fn routes() -> Router<Shared> {
         .route("/api/tree", get(tree))
         .route("/api/files", get(all_files))
         .route("/api/file", get(read).put(write))
+        .route("/api/image", get(image))
         .route("/api/fs", post(change))
         .route("/api/search", post(find))
         .route("/api/replace", post(replace))
@@ -71,6 +72,8 @@ pub fn routes() -> Router<Shared> {
         .route("/api/debug/cargo", post(debug_cargo))
         .route("/api/python", get(python_all).post(python_create))
         .route("/api/python/current", get(python_current))
+        .route("/api/python/imports", get(python_imports))
+        .route("/api/imports", post(imports_for))
         .route("/api/run", get(runnable).post(save_run))
         .route("/api/run/types", get(run_kinds))
         .route("/api/run/suggest", get(run_suggest))
@@ -175,6 +178,20 @@ async fn all_files(Query(q): Query<At>) -> Reply {
 
 async fn read(Query(q): Query<At>) -> Reply {
     blocking(move || files::read(&q.root, &q.path)).await
+}
+
+/// The images of a document, for its preview.
+async fn image(Query(q): Query<At>) -> Response {
+    let mime = mime_guess::from_path(&q.path).first_or_octet_stream();
+    if mime.type_() != "image" {
+        return StatusCode::UNSUPPORTED_MEDIA_TYPE.into_response();
+    }
+    let Ok(Ok(bytes)) = tokio::task::spawn_blocking(move || files::bytes(&q.root, &q.path)).await else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    // An SVG opened by itself is a page, and could run code as the IDE.
+    let head = [(header::CONTENT_TYPE, mime.as_ref()), (header::CACHE_CONTROL, "no-cache"), (header::CONTENT_SECURITY_POLICY, "sandbox; default-src 'none'; style-src 'unsafe-inline'")];
+    (head, bytes).into_response()
 }
 
 #[derive(Deserialize)]
@@ -354,6 +371,31 @@ async fn project_settings(Query(q): Query<At>) -> Reply {
         Ok(project::settings(&q.root))
     })
     .await
+}
+
+#[derive(Deserialize)]
+struct Named {
+    root: PathBuf,
+    path: String,
+    name: String,
+}
+
+#[derive(Deserialize)]
+struct Import {
+    root: PathBuf,
+    path: String,
+    name: String,
+    text: String,
+}
+
+/// The ways to import a name in a file, in any language but Python.
+async fn imports_for(Json(q): Json<Import>) -> Reply {
+    blocking(move || autoimport::find(&q.root, &q.path, &q.name, &q.text)).await
+}
+
+/// Where a name in a Python file can be imported from.
+async fn python_imports(Query(q): Query<Named>) -> Reply {
+    blocking(move || imports::find(&q.root, &q.path, &q.name)).await
 }
 
 /// The Python that a file or folder uses.

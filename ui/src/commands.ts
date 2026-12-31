@@ -9,6 +9,8 @@ export interface Command {
   run: () => unknown;
   /** Without it, always available. Two commands can share a key if only one applies. */
   when?: () => boolean;
+  /** The browser does it by itself when its default shortcut is pressed. */
+  native?: () => boolean;
   /** For options that are on or off. */
   checked?: () => boolean;
 }
@@ -45,13 +47,14 @@ export function handleKey(e: KeyboardEvent) {
   const key = pressed(e);
   if (!key || (!/Ctrl|Alt/.test(key) && !/F\d/.test(key))) return;
   // A web page may have shortcuts of its own; only the function keys, which control the debugger, are the IDE's.
-  if ((e.target as HTMLElement).closest?.('.web-keys') && !/^Alt\+F\d+$|^(Alt\+|Shift\+)*F(7|8|9|10)$|^Ctrl\+F(2|4|8)$/.test(key)) return;
+  if ((e.target as HTMLElement).closest?.('.web-keys') && !/^Alt\+F\d+$|^(Alt\+|Shift\+)*F(7|8|9|10)$|^Ctrl\+F(2|4|8)$|^F11$/.test(key)) return;
   // Ctrl+letter and Alt+letter belong to the shell.
   if ((e.target as HTMLElement).closest?.('.term-body') && /^(Ctrl|Alt)\+([A-Z]|Arrow\w+)$/.test(key)) return;
   const c = commands().find((x) => keyOf(x) === key && available(x));
   if (!c) return;
-  e.preventDefault();
   e.stopPropagation();
+  if (key === c.key && c.native?.()) return;
+  e.preventDefault();
   attempt(c.run);
 }
 

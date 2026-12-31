@@ -81,7 +81,20 @@ impl Terminals {
         let id = self.next.fetch_add(1, Ordering::Relaxed) + 1;
         let mut cmd = match &spawn.argv {
             Some(argv) if !argv.is_empty() => CommandBuilder::from_argv(argv.iter().map(Into::into).collect()),
-            _ => shell_command(spawn.command.as_deref(), id)?,
+            _ => match (&spawn.command, crate::python::for_terminal(&spawn.root, &cwd)) {
+                (None, Some(env)) if !crate::project::settings(&spawn.root).plain_terminal => {
+                    let scripts = dirs::cache_dir().unwrap_or_else(std::env::temp_dir).join("ai-ide").join("shell");
+                    crate::shell::inside(&login_shell(), cfg!(target_os = "macos"), &env, &scripts)?
+                }
+                (Some(_), Some(env)) => {
+                    let mut b = shell_command(spawn.command.as_deref(), id)?;
+                    for (k, v) in crate::shell::variables(&env) {
+                        b.env(k, v);
+                    }
+                    b
+                }
+                (command, _) => shell_command(command.as_deref(), id)?,
+            },
         };
         for (k, v) in crate::tools::env() {
             cmd.env(k, v);
@@ -240,9 +253,18 @@ fn pty_error(e: impl std::fmt::Display) -> Error {
     Error::Invalid(format!("No se pudo abrir el terminal: {e}"))
 }
 
+/// The user's shell.
+#[cfg(unix)]
+fn login_shell() -> String {
+    std::env::var("SHELL").ok().filter(|s| Path::new(s).is_file()).unwrap_or_else(|| "/bin/sh".into())
+}
+#[cfg(windows)]
+fn login_shell() -> String {
+    if which::which("pwsh").is_ok() { "pwsh.exe" } else { "powershell.exe" }.into()
+}
+
 #[cfg(unix)]
 fn shell_command(command: Option<&str>, _id: u64) -> Result<CommandBuilder> {
-    let shell = std::env::var("SHELL").ok().filter(|s| Path::new(s).is_file()).unwrap_or_else(|| "/bin/sh".into());
     Ok(match command {
         Some(c) if c.trim().is_empty() => return invalid("El comando está vacío"),
         Some(c) => {
@@ -252,7 +274,7 @@ fn shell_command(command: Option<&str>, _id: u64) -> Result<CommandBuilder> {
             b
         }
         None => {
-            let mut b = CommandBuilder::new(shell);
+            let mut b = CommandBuilder::new(login_shell());
             if cfg!(target_os = "macos") {
                 b.arg("-l"); // what macOS terminals do
             }
@@ -274,7 +296,7 @@ fn shell_command(command: Option<&str>, id: u64) -> Result<CommandBuilder> {
             b.arg(file);
             b
         }
-        None => CommandBuilder::new(if which::which("pwsh").is_ok() { "pwsh.exe" } else { "powershell.exe" }),
+        None => CommandBuilder::new(login_shell()),
     })
 }
 

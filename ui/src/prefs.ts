@@ -29,7 +29,7 @@ export const onPrefs: (() => void)[] = [];
 
 const system = matchMedia('(prefers-color-scheme: dark)');
 export const theme = (): 'dark' | 'light' => (prefs.theme === 'system' ? (system.matches ? 'dark' : 'light') : prefs.theme);
-system.addEventListener('change', () => applyPrefs());
+system.addEventListener('change', () => use());
 
 export const editorOptions = () => ({
   fontSize: prefs.fontSize,
@@ -54,7 +54,14 @@ export const editorOptions = () => ({
 export function applyPrefs(change: Partial<Prefs> = {}) {
   Object.assign(prefs, change);
   localStorage.setItem(KEY, JSON.stringify(prefs));
+  use();
+}
+// Another project or window changed them.
+window.addEventListener('storage', (e) => { if (e.key === KEY) { Object.assign(prefs, defaults, load()); use(); } });
+
+function use() {
   document.documentElement.dataset.theme = theme();
+  if (parent !== window) parent.document.documentElement.dataset.theme = theme();
   monaco.editor.setTheme(`ide-${theme()}`);
   for (const m of monaco.editor.getModels()) {
     if (prefs.detectIndent) m.detectIndentation(prefs.insertSpaces, prefs.tabSize);

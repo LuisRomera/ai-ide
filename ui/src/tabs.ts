@@ -1,9 +1,10 @@
 import * as monaco from 'monaco-editor';
 import { api, basename, project } from './api';
-import { closeDoc, Doc, getDoc, loadDoc, normal, onDocChange, reload, save, uriOf, isReadOnly } from './docs';
+import { closeDoc, Doc, getDoc, loadDoc, normal, onDocChange, reload, save, saveAll, uriOf, isReadOnly } from './docs';
 import { attempt, confirm, copy, fileIcon, h, icon, iconButton, menu, MenuItem, toast } from './dom';
 import { attach } from './lsp';
 import { editorOptions, onPrefs } from './prefs';
+import { fileWindow, solo } from './windows';
 
 type Editor = monaco.editor.IStandaloneCodeEditor;
 interface Diff { original: monaco.editor.ITextModel; modified: monaco.editor.ITextModel; own: monaco.editor.ITextModel[] }
@@ -68,6 +69,7 @@ class Pane {
           { label: 'Cerrar las de la derecha', run: () => this.closeMany((t) => this.tabs.indexOf(t) > this.tabs.indexOf(tab)) },
           { label: 'Cerrar todas', run: () => this.closeMany(() => true) },
           ...(page ? [] : [null, { label: 'Dividir a la derecha', run: () => split('row') }, { label: 'Dividir abajo', run: () => split('column') }]),
+          ...(doc && !solo ? [null, { label: 'Abrir en una ventana nueva', run: () => { fileWindow(doc.uri, this.editor.getPosition()?.lineNumber ?? 1); void saveAll().catch(() => {}); } }] : []),
           ...(doc ? [null, { label: 'Copiar ruta', run: () => copy(doc.path) }, ...tabMenu.flatMap((f) => f(doc))] : []),
         ]);
       },
@@ -219,6 +221,8 @@ function remember() {
   }));
 }
 
+/** A window for one file leaves alone those of the project. */
+export const forgetTabs = () => { quiet = true; };
 export async function restoreTabs() {
   let saved: { panes?: { open: string[]; active?: string }[]; column?: boolean; open?: string[]; active?: string; recent?: string[] } | null;
   try { saved = JSON.parse(localStorage.getItem(storage()) ?? 'null'); } catch { return; }

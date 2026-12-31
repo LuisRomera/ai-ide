@@ -401,3 +401,18 @@ dialog.editor { width: min(900px, 94vw) } dialog.editor .text-view { max-height:
 dialog.kinds { width: min(760px, 96vw) }
 .kinds-list { height: min(420px, 52vh); overflow: auto; margin: 10px 0 6px; border-bottom: 1px solid var(--border); padding: 0 6px 0 1px } .kinds-list h3 { font-size: 12px; color: var(--muted); font-weight: 600; margin: 12px 0 4px } .kinds-list h3:first-child { margin-top: 0 }
 .kinds-grid { grid-template-columns: repeat(auto-fill, minmax(215px, 1fr)) } .kinds-grid [aria-pressed='true'] { background: var(--selected) } .kinds-grid .dir { margin-left: auto; flex: none }
+.envs { max-height: 320px; overflow: auto; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); padding: 4px; margin-bottom: 12px }
+.envs label { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 5px; cursor: pointer } .envs label:hover { background: var(--hover) } .envs label:has(:checked) { background: var(--selected) }
+.envs .name { flex: none } .envs .mono { margin-left: auto; direction: rtl; flex: 0 1 auto }
+dialog form > label.env-folder { display: flex; align-items: center; gap: 8px; margin-bottom: 10px } dialog form > label.env-terminal { display: flex; align-items: center; gap: 8px; color: var(--text); margin: 12px 0 }
+
+/* Several projects in a window */
+.shell { height: 100%; display: flex; flex-direction: column }
+.projects { display: flex; align-items: center; gap: 2px; height: 32px; flex: none; padding: 0 6px; background: var(--bg); border-bottom: 1px solid var(--border) }
+.projects-tabs { display: flex; height: 100%; min-width: 0; overflow-x: auto; scrollbar-width: none }
+.project-tab { display: flex; align-items: center; gap: 6px; padding: 0 5px 0 10px; max-width: 220px; min-width: 90px; cursor: pointer; color: var(--muted); border-right: 1px solid var(--border); user-select: none }
+.project-tab .name { flex: 1 } .project-tab:hover { background: var(--hover) } .project-tab.active { background: var(--panel); color: var(--text); box-shadow: inset 0 2px var(--accent) }
+.project-tab .icon-button { opacity: 0 } .project-tab:hover .icon-button, .project-tab.active .icon-button, .project-tab .icon-button:focus-visible { opacity: 1 }
+.projects-frames { flex: 1; position: relative; min-height: 0; overflow: hidden } .projects-frames iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0 }
+.projects-frames .away { visibility: hidden; left: -200vw; right: auto }
+.solo > .menu-row, .solo > .top, .solo .strip { display: none }

@@ -25,6 +25,17 @@ export function restoreBreakpoints() {
   try { all = JSON.parse(localStorage.getItem(storage()) ?? '[]'); } catch { all = []; }
 }
 
+// A file in its own window shares them with the project.
+window.addEventListener('storage', (e) => {
+  if (e.key !== storage()) return;
+  const before = all;
+  restoreBreakpoints();
+  for (const b of all) b.rejected = before.find((x) => x.uri === b.uri && x.line === b.line)?.rejected;
+  const uris = [...new Set([...before, ...all].map((b) => b.uri))].filter((u) => JSON.stringify(before.filter((b) => b.uri === u)) !== JSON.stringify(all.filter((b) => b.uri === u)));
+  uris.forEach(draw);
+  onBreakpoints.forEach((f) => f(uris));
+});
+
 function changed(uris: string[]) {
   localStorage.setItem(storage(), JSON.stringify(all.map(({ rejected: _, ...b }) => b)));
   uris.forEach(draw);

@@ -2,14 +2,15 @@ import { api, Language, project } from './api';
 import { commands, keyOf, pressed, showKey } from './commands';
 import { copy, dialog, h, attempt } from './dom';
 import { git } from './git';
-import { hooks, restart } from './lsp';
+import { hooks } from './lsp';
+import { chooseEnv } from './python';
 import { applyPrefs, defaults, Prefs, prefs } from './prefs';
 
 type Page = { name: string; el: HTMLElement; save?: () => unknown };
 
 export async function openSettings(first = 'Apariencia') {
   const inProject = !!project.root;
-  const [info, tools, own] = await Promise.all([api.info(), api.tools(), inProject ? api.projectSettings() : null]);
+  const [info, tools, own] = await Promise.all([api.info(), api.tools(), inProject ? api.pythonCurrent('') : null]);
   const next: Prefs = { ...prefs, keys: { ...prefs.keys } };
 
   const check = (key: keyof Prefs, text: string) => {
@@ -110,15 +111,10 @@ export async function openSettings(first = 'Apariencia') {
 
   // ---- Project
   if (own) {
-    const python = h('input', { value: own.settings.python, class: 'mono', placeholder: own.python ?? 'python3', spellcheck: 'false' });
     pages.push({ name: 'Proyecto', el: h('div', {},
-      group('Python', h('label', { class: 'long' }, 'Intérprete o entorno virtual', python),
-        note(`Vacío: usa el entorno (.venv, venv o env) de cada subproyecto y, si no tiene, ${own.python ?? 'el del sistema'}.`))),
-    save: async () => {
-      if (python.value.trim() === own.settings.python) return;
-      await api.saveProjectSettings({ python: python.value.trim() });
-      restart();
-    } });
+      group('Python', h('p', {}, own.env ? `Python ${own.env.version}: ${own.env.value}` : 'No se encuentra Python.'),
+        h('button', { type: 'button', onclick: () => attempt(() => chooseEnv()) }, 'Entorno de Python…'),
+        note('Cada subproyecto puede tener el suyo. Lo usan el autocompletado, Ejecutar, Depurar y los terminales.'))) });
     if (git.repo) {
       const get = (key: string) => api.gitRun('config', '--get', key).then((s) => s.trim(), () => '');
       const [name, email] = await Promise.all([get('user.name'), get('user.email')]);

@@ -61,6 +61,7 @@ const PATHS: Record<string, string> = {
   back: 'M10 3.500L5.500 8l4.500 4.500',
   forward: 'M6 3.500L10.500 8 6 12.500',
   more: 'M8 3.500h.1M8 8h.1M8 12.500h.1',
+  fullscreen: 'M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10',
   browser: 'M8 2a6 6 0 1 0 0 12A6 6 0 0 0 8 2zM2 8h12M8 2c-4 4-4 8 0 12M8 2c4 4 4 8 0 12',
   save: 'M8 2.500v7M5 7l3 3 3-3M3 13h10',
   undo: 'M5.500 3.500L3 6l2.500 2.500M3 6h6a3.500 3.500 0 0 1 0 7H6',

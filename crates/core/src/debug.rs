@@ -301,9 +301,9 @@ mod tests {
         assert!(for_command(&root, "make all", "").is_err());
         let p = for_command(&root, "/v/bin/python -u -X dev -O -m flask run", "").unwrap();
         assert_eq!((&p.launch["module"], &p.launch["python"]), (&json!("flask"), &json!(["/v/bin/python", "-X", "dev", "-O"])));
-        let p = for_command(&root, "cc -g 'a b.c' -o /t/x && /t/x 1", "").unwrap();
-        assert_eq!((&p.launch["program"], &p.launch["args"]), (&json!("/t/x"), &json!(["1"])));
-        assert!(p.build.unwrap().ends_with("-o /t/x"));
+        let p = for_command(&root, "cc -g 'a b.c' -o x && x 1", "").unwrap();
+        assert_eq!((&p.launch["program"], &p.launch["args"]), (&json!(root.join("x")), &json!(["1"])));
+        assert_eq!(p.build.unwrap(), ["cc", "-g", "a b.c", "-o", "x"].map(run::quote).join(" "));
         assert_eq!(for_command(&root, "go test -v -run X ./a", "").unwrap().launch["args"], json!(["-test.v", "-test.run", "X"]));
     }
 }

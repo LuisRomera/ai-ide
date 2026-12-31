@@ -1,5 +1,5 @@
 use crate::{browser, Shared};
-use aide_core::{config::Settings, db, debug, files, git, history, libraries, lsp, project, run, run_types, search, term, tools, Error};
+use aide_core::{config::Settings, db, debug, files, git, history, libraries, lsp, project, python, run, run_types, search, term, tools, Error};
 use axum::{
     extract::{DefaultBodyLimit, Path, Query, State},
     http::StatusCode,
@@ -69,6 +69,8 @@ pub fn routes() -> Router<Shared> {
         .route("/api/tools/{id}", post(install_tool).delete(remove_tool))
         .route("/api/debug/plan", get(debug_plan))
         .route("/api/debug/cargo", post(debug_cargo))
+        .route("/api/python", get(python_all).post(python_create))
+        .route("/api/python/current", get(python_current))
         .route("/api/run", get(runnable).post(save_run))
         .route("/api/run/types", get(run_kinds))
         .route("/api/run/suggest", get(run_suggest))
@@ -349,10 +351,42 @@ async fn version(Query(q): Query<AtTime>) -> Reply {
 
 async fn project_settings(Query(q): Query<At>) -> Reply {
     blocking(move || {
-        let python = aide_core::python::interpreter(&q.root, &q.root);
-        Ok(json!({ "settings": project::settings(&q.root), "python": python }))
+        Ok(project::settings(&q.root))
     })
     .await
+}
+
+/// The Python that a file or folder uses.
+async fn python_current(Query(q): Query<At>) -> Reply {
+    blocking(move || {
+        let path = aide_core::resolve(&q.root, &q.path)?;
+        let dir = if path.is_dir() { path.as_path() } else { path.parent().unwrap_or(&q.root) };
+        Ok(json!({ "folder": python::owner(&q.root, dir), "env": python::current(&q.root, dir) }))
+    })
+    .await
+}
+
+/// All that the project could use, and the folders that can have their own.
+async fn python_all(Query(q): Query<At>) -> Reply {
+    blocking(move || {
+        let folders = std::iter::once(String::new()).chain(python::subprojects(&q.root));
+        let folders: Vec<_> = folders.map(|path| json!({ "requirements": python::requirements(&q.root.join(&path)), "path": path })).collect();
+        Ok(json!({ "settings": project::settings(&q.root), "envs": python::available(&q.root), "folders": folders }))
+    })
+    .await
+}
+
+#[derive(Deserialize)]
+struct NewEnv {
+    root: PathBuf,
+    folder: String,
+    name: String,
+    base: String,
+    install: bool,
+}
+
+async fn python_create(Json(n): Json<NewEnv>) -> Reply {
+    blocking(move || python::create(&n.root, &n.folder, &n.name, &n.base, n.install)).await
 }
 
 #[derive(Deserialize)]

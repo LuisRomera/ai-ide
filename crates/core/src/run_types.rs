@@ -167,7 +167,14 @@ pub fn fill(config: &Config, root: &Path, mut c: RunConfig, debug: bool) -> Resu
     c.vars.extend(c.env.clone());
     c.url = t.url.as_ref().map(|u| render_plain(u, &value).0);
     c.open = c.url.is_some() && c.values.get("open").map_or(t.open, |v| v == "true");
-    Ok(run::checked(c))
+    let mut c = run::checked(c);
+    if let Some(program) = &c.missing {
+        let file = if cfg!(windows) { format!("{program}.exe") } else { program.clone() };
+        if python::for_terminal(root, &dir).is_some_and(|e| e.programs().iter().any(|d| d.join(&file).is_file())) {
+            c.missing = None;
+        }
+    }
+    Ok(c)
 }
 
 /// The names put in by the IDE are already quoted when they need it.

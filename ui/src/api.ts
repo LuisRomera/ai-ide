@@ -5,6 +5,9 @@ export interface RunConfig {
   /** Worked out by the server from the rest. */
   command: string; vars?: Record<string, string>; url?: string; open?: boolean; missing?: string; problem?: string;
 }
+export interface ProjectSettings { python: string; pythons?: Record<string, string>; plain_terminal?: boolean }
+/** `value` is what the settings keep. */
+export interface PythonEnv { kind: 'venv' | 'conda' | 'system'; dir: string; exe: string; version: string; value: string }
 export interface RunField { id: string; label: string; kind: 'text' | 'raw' | 'number' | 'file' | 'dir' | 'check' | 'select' | 'list'; value?: string; hint?: string; ext?: string; suggest?: string; options?: string[]; required: boolean }
 export interface RunType { id: string; name: string; group: string; icon: string; fields: RunField[]; url: string | null; open: boolean; debug: 'browser' | 'both' | 'java' | 'main' | 'each' | 'none' | null }
 export interface Change { path: string; from: string | null; status: 'A' | 'M' | 'D' | 'R' | '?' | 'U' }
@@ -47,7 +50,7 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
     throw new ApiError('Sin conexión con el servidor', 0);
   }
   if (res.status === 401) {
-    location.reload(); // shows the sign-in page
+    (top ?? window).location.reload(); // shows the sign-in page
     throw new ApiError('La sesión ha caducado', 401);
   }
   if (!res.ok) {
@@ -97,8 +100,11 @@ export const api = {
     call<number>('POST', '/api/replace', { root: root(), ...q, with: replacement, paths }),
   history: (path: string) => call<{ time: number }[]>('GET', query('/api/history', { root: root(), path })),
   historyFile: (path: string, time: number) => call<string>('GET', query('/api/history/file', { root: root(), path, time: String(time) })),
-  projectSettings: () => call<{ settings: { python: string }; python: string | null }>('GET', query('/api/project', { root: root() })),
-  saveProjectSettings: (settings: { python: string }) => call('POST', '/api/project', { root: root(), settings }),
+  python: () => call<{ settings: ProjectSettings; envs: PythonEnv[]; folders: { path: string; requirements: string | null }[] }>('GET', query('/api/python', { root: root(), path: '' })),
+  pythonCurrent: (path: string) => call<{ folder: string; env: PythonEnv | null }>('GET', query('/api/python/current', { root: root(), path })),
+  /** Gives the command that creates it. */
+  createPython: (folder: string, name: string, base: string, install: boolean) => call<string>('POST', '/api/python', { root: root(), folder, name, base, install }),
+  saveProjectSettings: (settings: ProjectSettings) => call('POST', '/api/project', { root: root(), settings }),
   saveLanguages: (l: Language[]) => call('POST', '/api/languages', l),
   libraries: () => call<Library[]>('GET', query('/api/libraries', { root: root() })),
   sources: (jars: string[]) => call<string[]>('POST', '/api/sources', jars),

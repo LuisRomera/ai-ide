@@ -2,13 +2,19 @@
 
 use crate::Result;
 use serde::{Deserialize, Serialize};
-use std::{fs, path::Path};
+use std::{collections::BTreeMap, fs, path::Path};
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ProjectSettings {
     /// Interpreter or virtual environment, absolute or relative to the root.
     pub python: String,
+    /// The same for the subprojects that have their own, by folder.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub pythons: BTreeMap<String, String>,
+    /// Terminals open without the environment.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub plain_terminal: bool,
 }
 
 pub fn settings(root: &Path) -> ProjectSettings {

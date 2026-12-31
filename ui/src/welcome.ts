@@ -1,10 +1,13 @@
 import { api, basename, Info } from './api';
 import { attempt, dialog, h, icon } from './dom';
 import { openSettings } from './settings';
+import { shell } from './windows';
 
 export function goTo(root: string) {
-  location.hash = encodeURI(root);
-  location.reload(); // a clean slate is simpler and safer than swapping projects in place
+  const s = shell();
+  if (!s) location.href = `/#${encodeURI(root)}`; // from the window of a file
+  else if (root) s.open(root, window);
+  else s.close(window);
 }
 
 export async function chooseProject(start: string) {

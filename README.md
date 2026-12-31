@@ -19,6 +19,15 @@ equipos están en Ajustes. `ai-ide-desktop serve` funciona igual que `ai-ide ser
 HTTP sin cifrar. Úsalo en redes de confianza o detrás de una VPN o un proxy con HTTPS. Para cambiar
 el token, borra el archivo `token` de la carpeta de configuración y reinicia.
 
+## Varios proyectos y ventanas
+
+Las pestañas de arriba son los proyectos abiertos: + abre otro, Ctrl+Alt+Re Pág y Ctrl+Alt+Av Pág
+cambian entre ellos, y se pueden arrastrar para ordenarlos. Los que no se ven siguen en marcha, con sus
+terminales y su depuración. Clic derecho en la pestaña de un archivo, «Abrir en una ventana nueva»
+(Mayús+F4), lo abre aparte; comparte los cambios y los puntos de interrupción con el proyecto. También
+se puede pasar un proyecto entero a otra ventana. F11, o el botón junto a Ajustes, pone la ventana a
+pantalla completa.
+
 ## Ejecutar cualquier lenguaje
 
 Mayús+F10 ejecuta el archivo actual. Hay más de 50 lenguajes predefinidos, y el compilador o
@@ -51,7 +60,15 @@ lenguajes, la barra de estado indica qué instalar.
 - **Alt+F7** lista los usos; **Ctrl+Alt+H**, quién llama a una función; **Ctrl+H**, quién hereda.
 - **Bibliotecas externas**, en el árbol del proyecto, muestra el código de Python y sus paquetes, el
   JDK, los `.jar` de Maven y Gradle, Cargo y Go. Son de solo lectura.
-- En un repositorio con varios proyectos de Python, cada uno usa su propio entorno virtual.
+
+### Entornos de Python
+
+El nombre del entorno sale en la barra de estado al abrir un archivo de Python. Haz clic ahí, o en
+Archivo, «Entorno de Python…», para elegir otro (`.venv`, conda, poetry, pipenv, pyenv, uv o cualquier
+ruta) o crear uno nuevo con lo que pida `requirements.txt` o `pyproject.toml`. Lo usan el
+autocompletado, Ejecutar, Depurar y los terminales, que se abren ya dentro del entorno (se puede quitar
+en ese mismo cuadro). En un repositorio con varios proyectos, cada carpeta puede tener el suyo. Se
+guarda en `.ai-ide/project.json`.
 
 ## Depurar
 

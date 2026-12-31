@@ -9,13 +9,14 @@ import { canRunQuery, consoleHere, databasePanel, loadDatabases, newConnection, 
 import * as dbg from './debug';
 import { breakpointsDialog, buildTools, debugPanel, evaluateDialog, focusConsole, watchSelection } from './debugpanel';
 import { absolute, allDocs, beforeSave, checkDisk, onDocSaved, reload, saveAll, saveByUser } from './docs';
-import { attempt, copy, debounce, dialog, h, icon, iconButton, menuUnder, MenuItem, resizer, toast } from './dom';
+import { attempt, confirm, copy, debounce, dialog, h, icon, iconButton, menuUnder, MenuItem, resizer, toast } from './dom';
 import * as git from './git';
 import { hooks, onStatus, restart, states } from './lsp';
 import { menuBar } from './menubar';
 import { palette } from './palette';
 import { branchButton, commitPanel, focusSearch, loadTodos, problemCount, problemsPanel, projectTitle, refreshGit, searchPanel, todoPanel } from './panels';
 import { applyPrefs, prefs, theme } from './prefs';
+import { chooseEnv, pythonStatus } from './python';
 import { canRun, debug, edit as editRuns, loadRun, run, runBar, runFile, runWithArguments } from './run';
 import { debugInBrowser, openBrowser } from './browser';
 import { resultsPanel, resultsHooks } from './results';
@@ -25,6 +26,7 @@ import { adopt, focusTerminal, isRunning, openTerminal, restoreTerminals, setOpe
 import * as tree from './tree';
 import { hierarchy, showUsages, usagesHooks, usagesPanel } from './usages';
 import { chooseProject, goTo, welcome } from './welcome';
+import { desktop, fileWindow, isFull, offerInner, shell, solo, soloLine, toggleFull } from './windows';
 
 const app = document.getElementById('app')!;
 const { activeDoc, activeEditor, activePath } = tabs;
@@ -69,7 +71,8 @@ buttons.get('problems')!.append(problemCount);
 const sideBar = resizer('x', () => side.offsetWidth, (w) => { layout.sideWidth = Math.max(160, Math.min(w, innerWidth - 300)); arrange(); }, remember);
 const bottomBar = resizer('y', () => bottom.offsetHeight, (x) => { layout.bottomHeight = Math.max(90, Math.min(x, innerHeight - 200)); arrange(); }, remember);
 
-function remember() { localStorage.setItem('ai-ide.layout', JSON.stringify(layout)); }
+if (solo) Object.assign(layout, { side: '', bottom: '' });
+function remember() { if (!solo) localStorage.setItem('ai-ide.layout', JSON.stringify(layout)); }
 function arrange() {
   side.hidden = sideBar.hidden = !layout.side;
   bottom.hidden = bottomBar.hidden = !layout.bottom;
@@ -144,9 +147,13 @@ register(
   { id: 'open', name: 'Abrir o crear un proyecto…', run: () => chooseProject(project.root) },
   { id: 'clone', name: 'Clonar un repositorio…', run: () => git.clone(dirname(project.root) || '/') },
   { id: 'close-project', name: 'Cerrar proyecto', run: () => goTo('') },
+  { id: 'next-project', name: 'Proyecto siguiente', key: 'Ctrl+Alt+PageDown', run: () => shell()?.step(1) },
+  { id: 'previous-project', name: 'Proyecto anterior', key: 'Ctrl+Alt+PageUp', run: () => shell()?.step(-1) },
+  { id: 'file-window', name: 'Abrir el archivo en una ventana nueva', key: 'Shift+F4', run: () => { fileWindow(activeDoc()!.uri, activeEditor().getPosition()?.lineNumber ?? 1); void saveAll().catch(() => {}); }, when: () => !!activeDoc() },
   { id: 'db-new', name: 'Conectar a una base de datos, Kafka, Redis…', run: () => { showSide('database'); return newConnection(); } },
   { id: 'settings', name: 'Ajustes…', key: 'Ctrl+Alt+S', run: () => openSettings() },
   { id: 'languages', name: 'Lenguajes y herramientas…', run: () => openSettings('Lenguajes') },
+  { id: 'python-env', name: 'Entorno de Python…', run: () => chooseEnv(pythonStatus.hidden ? '' : pythonStatus.dataset.folder) },
   { id: 'save', name: 'Guardar todo', key: 'Ctrl+S', run: saveByUser },
   { id: 'reload', name: 'Recargar todo del disco', key: 'Ctrl+Alt+Y', run: reloadAll },
   { id: 'revert-file', name: 'Recargar este archivo del disco', run: async () => reload(activeDoc()!), when: editable },
@@ -177,7 +184,7 @@ register(
   ...Object.entries(bottoms).filter(([id]) => id !== 'terminal').map(([id, p]) => ({ id: `panel-${id}`, name: `Panel ${p.label}`, key: p.key, run: () => showBottom(id, true), checked: () => layout.bottom === id })),
   { id: 'panel-terminal', name: 'Panel Terminal', key: 'Alt+F12', run: toggleTerminal, checked: () => layout.bottom === 'terminal' },
   { id: 'hide-panels', name: 'Ocultar o mostrar todos los paneles', key: 'Ctrl+Shift+F12', run: hidePanels },
-  { id: 'fullscreen', name: 'Pantalla completa', run: () => (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen()), checked: () => !!document.fullscreenElement },
+  { id: 'fullscreen', name: 'Pantalla completa', key: 'F11', run: toggleFull, native: () => !desktop(), checked: isFull },
   { id: 'theme', name: 'Cambiar entre tema claro y oscuro', run: () => applyPrefs({ theme: theme() === 'dark' ? 'light' : 'dark' }) },
   { id: 'zoom-in', name: 'Letra más grande', key: 'Alt+Shift+Period', run: zoom(1) }, { id: 'zoom-out', name: 'Letra más pequeña', key: 'Alt+Shift+Comma', run: zoom(-1) }, { id: 'zoom-reset', name: 'Letra de tamaño normal', run: zoom(0) },
   { id: 'wrap', name: 'Ajustar las líneas largas', ...togglePref('wrap') }, { id: 'line-numbers', name: 'Números de línea', ...togglePref('lineNumbers') },
@@ -263,11 +270,11 @@ const recentProjects = async (): Promise<(MenuItem | null)[]> => {
 const sub = (label: string, ids: string): MenuItem => ({ label, sub: () => items(ids) });
 
 const bar = menuBar([
-  ['Archivo', () => [...items('new-file new-dir - open db-new'), { label: 'Proyectos recientes', sub: recentProjects }, ...items('clone close-project - settings languages - save reload revert-file history - rename-file delete-file download')]],
+  ['Archivo', () => [...items('new-file new-dir - open db-new'), { label: 'Proyectos recientes', sub: recentProjects }, ...items('clone close-project next-project previous-project - settings languages python-env - save reload revert-file history - rename-file delete-file download file-window')]],
   ['Editar', () => [...items('undo redo - cut copy paste copy-path copy-reference - find replace find-next find-previous find-files replace-files -'),
     sub('Selección y cursores', 'select-all expand shrink column - next-occurrence all-occurrences cursor-above cursor-below'), sub('Líneas y texto', 'duplicate delete-line join new-line sort - upper lower')]],
-  ['Ver', () => [sub('Paneles', 'panel-project panel-commit panel-database panel-results panel-usages panel-debug panel-todo panel-git panel-problems panel-terminal - hide-panels'), sub('Apariencia', 'theme fullscreen - zoom-in zoom-out zoom-reset'),
-    sub('Editor', 'line-numbers wrap whitespace minimap usage-counts inlay'), null, ...items('browser - doc peek params - recent')]],
+  ['Ver', () => [sub('Paneles', 'panel-project panel-commit panel-database panel-results panel-usages panel-debug panel-todo panel-git panel-problems panel-terminal - hide-panels'), sub('Apariencia', 'theme - zoom-in zoom-out zoom-reset'),
+    sub('Editor', 'line-numbers wrap whitespace minimap usage-counts inlay'), null, ...items('fullscreen browser - doc peek params - recent')]],
   ['Navegar', () => items('back forward - everywhere go-symbol go-file line structure - definition implementation type usages - callers callees subtypes supertypes - next-problem previous-problem bracket reveal')],
   ['Código', () => [...items('generate complete fix - comment comment-block - format format-selection imports indent - line-up line-down'), sub('Plegar', 'fold unfold fold-all unfold-all')]],
   ['Refactorizar', () => items('refactor - rename extract inline rewrite - rename-file delete-file')],
@@ -389,7 +396,7 @@ const language = h('button', { title: 'Lenguaje de este archivo', onclick: () =>
 }) });
 const server = h('button', { onclick: () => attempt(serverInfo) });
 const offline = h('span', { class: 'offline', hidden: true }, 'Sin conexión, reintentando…');
-const statusBar = h('footer', { class: 'status' }, where, offline, h('span', { class: 'spacer' }), server, cursor, eol, indent, language);
+const statusBar = h('footer', { class: 'status' }, where, offline, h('span', { class: 'spacer' }), server, pythonStatus, cursor, eol, indent, language);
 
 function drawStatus() {
   const d = activeDoc();
@@ -455,6 +462,22 @@ const refreshGitSoon = debounce(300, () => { refreshGit().catch(() => {}); });
 
 // ---------- Start ----------
 
+/** This window is for one file. */
+async function openSolo(uri: string) {
+  tabs.forgetTabs();
+  await tabs.openUri(uri, { startLineNumber: soloLine, startColumn: 1, endLineNumber: soloLine, endColumn: 1 });
+  const title = () => { const d = activeDoc(); if (d) document.title = `${d.name} – ${project.name}`; else window.close(); };
+  tabs.onActive.push(title);
+  title();
+}
+
+/** Before closing the project. */
+async function leave() {
+  await saveAll().catch(() => {});
+  const left = allDocs().filter((d) => d.dirty);
+  return !left.length || confirm('Cerrar el proyecto', `No se ha podido guardar ${left.map((d) => d.name).join(', ')}. Si cierras, esos cambios se pierden.`, 'Cerrar sin guardar');
+}
+
 async function openProject(root: string) {
   Object.assign(project, await api.open(root));
   document.title = projectTitle();
@@ -464,9 +487,9 @@ async function openProject(root: string) {
     menuUnder(projectButton, [item('open'), item('close-project'), null, ...(await recentProjects())]);
   }) }, h('span', { class: 'name' }, project.name), icon('down'));
   buildTools([['resume', 'resume'], ['pause', 'pause'], ['stop', 'stop'], ['debug-restart', 'restart'], ['step-over', 'over'], ['step-into', 'into'], ['step-out', 'out'], ['run-to-cursor', 'cursor'], ['evaluate', 'evaluate'], ['breakpoints', 'points'], ['mute', 'mute']]);
-  app.replaceChildren(h('div', { class: 'ide' },
+  app.replaceChildren(h('div', { class: solo ? 'ide solo' : 'ide' },
     h('div', { class: 'menu-row' }, bar),
-    h('header', { class: 'top' }, projectButton, branchButton, h('span', { class: 'spacer' }), search, h('span', { class: 'spacer' }), runBar, iconButton('settings', 'Ajustes', () => execute('settings'))),
+    h('header', { class: 'top' }, projectButton, branchButton, h('span', { class: 'spacer' }), search, h('span', { class: 'spacer' }), runBar, iconButton('fullscreen', `Pantalla completa (${showKey('F11')})`, () => execute('fullscreen')), iconButton('settings', 'Ajustes', () => execute('settings'))),
     h('div', { class: 'body' }, strip, side, sideBar, h('div', { class: 'center' }, tabs.editorArea, bottomBar, bottom)),
     statusBar));
   tabs.setEmpty(h('dl', {}, ...[
@@ -482,7 +505,8 @@ async function openProject(root: string) {
   tabs.onActive.push(watch);
   onDocSaved.push(refreshGitSoon);
   connectWatcher();
-  await Promise.all([tree.loadTree(), refreshGit(), loadRun(project.root), tabs.restoreTabs(), restoreTerminals()]);
+  await Promise.all([tree.loadTree(), refreshGit(), loadRun(project.root), ...(solo ? [openSolo(solo)] : [tabs.restoreTabs(), restoreTerminals()])]);
+  shell()?.ready(window, project.root);
   if (layout.side === 'database') await loadDatabases();
   if (layout.bottom) await bottoms[layout.bottom]?.open?.();
 }
@@ -490,10 +514,14 @@ async function openProject(root: string) {
 applyPrefs();
 const wanted = decodeURI(location.hash.slice(1));
 window.addEventListener('hashchange', () => location.reload());
+offerInner({ leave });
 try {
   if (wanted) await openProject(wanted);
   else app.replaceChildren(welcome(await api.info()));
 } catch (e) {
   toast((e as Error).message, 'error');
-  if (!project.root) app.replaceChildren(welcome(await api.info()));
+  if (!project.root) {
+    app.replaceChildren(welcome(await api.info()));
+    shell()?.ready(window, '');
+  }
 }

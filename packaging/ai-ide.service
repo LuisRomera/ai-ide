@@ -1,0 +1,14 @@
+# Arranque automático en Linux (systemd de usuario):
+#   install -Dm755 target/release/ai-ide ~/.local/bin/ai-ide
+#   install -Dm644 packaging/ai-ide.service ~/.config/systemd/user/ai-ide.service
+#   systemctl --user enable --now ai-ide && loginctl enable-linger
+[Unit]
+Description=AI IDE (servidor)
+
+[Service]
+ExecStart=%h/.local/bin/ai-ide serve --lan
+WorkingDirectory=%h
+Restart=on-failure
+
+[Install]
+WantedBy=default.target

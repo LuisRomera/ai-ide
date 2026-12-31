@@ -1,0 +1,27 @@
+[package]
+name = "aide-core"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+tokio = { version = "1", features = ["sync"] }
+dirs = "6"
+flate2 = "1"
+getrandom = "0.3"
+ignore = "0.4"
+portable-pty = "0.9"
+regex = "1"
+tar = "0.4"
+thiserror = "2"
+trash = "5"
+which = "8"
+zip = { version = "6", default-features = false, features = ["deflate"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[dev-dependencies]
+tempfile = "3"
+tokio = { version = "1", features = ["sync", "rt", "time", "macros"] }

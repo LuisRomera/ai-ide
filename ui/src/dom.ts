@@ -1,0 +1,263 @@
+type Child = Node | string | null | undefined | false;
+type Props = Record<string, unknown>;
+
+/** Creates an element: `on*` props are listeners, known properties are set, the rest are attributes. */
+export function h<K extends keyof HTMLElementTagNameMap>(tag: K, props: Props = {}, ...children: Child[]): HTMLElementTagNameMap[K] {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) {
+    if (v === undefined || v === false || v === null) continue;
+    if (k.startsWith('on')) el.addEventListener(k.slice(2), v as EventListener);
+    else if (k === 'class') el.className = String(v);
+    else if (k === 'value' || k === 'checked' || k === 'disabled') (el as unknown as Props)[k] = v;
+    else el.setAttribute(k, v === true ? '' : String(v));
+  }
+  el.append(...children.filter((c): c is Node | string => !!c));
+  return el;
+}
+
+const PATHS: Record<string, string> = {
+  folder: 'M2 4.5h4l1.5 2H14v6.5H2z',
+  commit: 'M8 5.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5zM8 1.5v4M8 10.5v4',
+  search: 'M7 2.5a4.5 4.5 0 1 0 0 9 4.5 4.5 0 0 0 0-9zM10.5 10.5l3.5 3.5',
+  terminal: 'M2 3h12v10H2zM4.5 6l2 2-2 2M8.5 10.5h3',
+  problems: 'M8 2.5l6 11H2zM8 6.5v3.5M8 11.6v.4',
+  run: 'M4.5 3l8 5-8 5z',
+  stop: 'M4 4h8v8H4z',
+  settings: 'M2.5 5h7M12.5 5h1M2.5 11h1M6.5 11h7M11 3.5v3M5 9.5v3',
+  close: 'M4.5 4.5l7 7M11.5 4.5l-7 7',
+  chevron: 'M6 4l4 4-4 4',
+  down: 'M4 6l4 4 4-4',
+  plus: 'M8 3.5v9M3.5 8h9',
+  refresh: 'M13 8a5 5 0 1 1-1.6-3.7M13 2.5v3h-3',
+  branch: 'M4.5 3v10M4.5 10c0-3 7-1.5 7-5M11.5 3v2',
+  minus: 'M3.5 8h9',
+  diff: 'M3 5h7M7 2.5L10 5 7 7.500M13 11H6M9 8.500L6 11l3 2.500',
+  debug: 'M5 6.500h6v3.500a3 3 0 0 1-6 0zM6 6.500a2 2 0 0 1 4 0M2.500 5l2.500 2M13.500 5L11 7M2 9.500h3M11 9.500h3M3 14l2.500-2M13 14l-2.500-2',
+  resume: 'M3 3v10M6.500 3.500l7 4.500-7 4.500z',
+  pause: 'M5.500 3.500v9M10.500 3.500v9',
+  over: 'M2.500 8.500a5.500 5.500 0 0 1 10.500-1M13.500 3.500V8H9M8 13h.1',
+  into: 'M8 2.500v7M5 7l3 3 3-3M8 13.500h.1',
+  out: 'M8 10V3M5 5.500l3-3 3 3M8 13.500h.1',
+  cursor: 'M2.500 4h5M2.500 12h5M2.500 8h9M9 5.500L11.500 8 9 10.500M13.500 3v10',
+  restart: 'M12.500 8A4.500 4.500 0 1 1 11 4.600M11.500 2v3h-3',
+  mute: 'M8 4a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM3 13L13 3',
+  points: 'M5 3.500a2 2 0 1 0 0 4 2 2 0 0 0 0-4zM9.500 5.500H14M5 9.500a2 2 0 1 0 0 4 2 2 0 0 0 0-4zM9.500 11.500H14',
+  evaluate: 'M3 2.500h10v11H3zM5 5h6M5 8h1M8 8h.1M10.500 8h.5M5 11h1M8 11h.1M10.500 11h.5',
+  library: 'M3 3v10M6 3v10M8.500 3.500l3.500 9.500',
+  todo: 'M2.500 4.500l1 1 2-2M2.500 10.500l1 1 2-2M8 4.500h6M8 11h6',
+  usages: 'M2.500 3h11M5 6.500h8.500M5 10h8.500M7.500 13.500h6',
+  split: 'M2 3h12v10H2zM8 3v10',
+  undo: 'M5.500 3.500L3 6l2.500 2.500M3 6h6a3.500 3.500 0 0 1 0 7H6',
+};
+
+export function icon(name: string): SVGSVGElement {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('viewBox', '0 0 16 16');
+  svg.setAttribute('class', `icon icon-${name}`);
+  svg.setAttribute('aria-hidden', 'true');
+  const path = document.createElementNS(svg.namespaceURI, 'path');
+  path.setAttribute('d', PATHS[name]);
+  svg.append(path);
+  return svg;
+}
+
+export function iconButton(name: string, label: string, onclick: (e: MouseEvent) => void): HTMLButtonElement {
+  return h('button', { class: 'icon-button', title: label, 'aria-label': label, onclick }, icon(name));
+}
+
+const BADGES: [string, string, string][] = [
+  ['rs', 'Rs', '#e08855'], ['py', 'Py', '#5c9fd6'], ['js mjs cjs jsx', 'JS', '#d9b84a'], ['ts mts cts tsx', 'TS', '#4f8fdb'],
+  ['java', 'J', '#e0705a'], ['kt kts', 'K', '#a97bff'], ['go', 'Go', '#4fb8d4'], ['c h', 'C', '#7a9fd0'], ['cpp cc cxx hpp', 'C+', '#7a9fd0'],
+  ['cs', 'C#', '#9a75d6'], ['rb', 'Rb', '#d6605a'], ['php', 'Ph', '#8c93d0'], ['swift', 'Sw', '#ee7d50'], ['html htm', '<>', '#e07a50'],
+  ['css scss less', '#', '#5a9be0'], ['json jsonc', '{}', '#c9a94f'], ['md mdx', 'M', '#7fa7c9'], ['toml yaml yml ini cfg conf lock', '≡', '#8f98a3'],
+  ['sh bash zsh fish ps1 bat', '$', '#7cb37a'], ['sql', 'Db', '#c98ac0'], ['svg png jpg jpeg gif webp ico', '▣', '#7cb37a'], ['xml', '<>', '#c99a5a'],
+];
+
+export function fileIcon(name: string): HTMLElement {
+  const ext = name.slice(name.lastIndexOf('.') + 1).toLowerCase();
+  const [, text, color] = BADGES.find(([exts]) => exts.split(' ').includes(ext)) ?? ['', '·', '#8f98a3'];
+  return h('span', { class: 'badge', style: `color:${color}`, 'aria-hidden': 'true' }, text);
+}
+
+export function toast(message: string, kind: 'info' | 'error' = 'info', action?: { label: string; run: () => unknown }) {
+  let box = document.querySelector('.toasts');
+  if (!box) document.body.append((box = h('div', { class: 'toasts', role: 'status' })));
+  const el = h('div', { class: `toast ${kind}` }, h('div', { class: 'message' }, message,
+    action ? h('button', { onclick: () => { el.remove(); attempt(action.run); } }, action.label) : null), iconButton('close', 'Cerrar aviso', () => el.remove()));
+  box.append(el);
+  while (box.children.length > 4) box.firstChild!.remove();
+  setTimeout(() => el.remove(), action ? 30_000 : kind === 'error' ? 10_000 : 4_000);
+}
+
+/** Runs an action started by the user and reports its failure. */
+export function attempt(action: () => unknown): void {
+  Promise.resolve().then(action).catch((e: Error) => toast(e.message, 'error'));
+}
+
+export interface MenuItem {
+  label: string; key?: string; run?: () => unknown; danger?: boolean; disabled?: boolean; checked?: boolean;
+  sub?: () => (MenuItem | null)[] | Promise<(MenuItem | null)[]>;
+}
+
+export let closeMenu = () => {};
+/** Lets the menu bar move to the neighbouring menu with the arrow keys. */
+let onSide: ((step: number) => void) | null = null;
+
+export function menu(x: number, y: number, items: (MenuItem | null)[], sideways: ((step: number) => void) | null = null) {
+  closeMenu();
+  onSide = sideways;
+  const back = document.activeElement as HTMLElement | null;
+  const levels: HTMLElement[] = [];
+  const away = (e: Event) => { if (!levels.some((l) => l.contains(e.target as Node)) && !(e.target as HTMLElement).closest?.('.menubar')) closeMenu(); };
+  const blur = () => closeMenu();
+  // With every entry disabled nothing inside the menu has the focus.
+  const escape = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeMenu(); back?.focus(); } };
+  closeMenu = () => {
+    closeMenu = () => {};
+    levels.forEach((l) => l.remove());
+    document.removeEventListener('pointerdown', away, true);
+    window.removeEventListener('blur', blur);
+    document.removeEventListener('keydown', escape, true);
+    document.dispatchEvent(new Event('menu-closed'));
+  };
+  const trim = (depth: number) => levels.splice(depth).forEach((l) => l.remove());
+
+  const show = (list: (MenuItem | null)[], depth: number, at: (el: HTMLElement) => [number, number], focus: boolean) => {
+    trim(depth);
+    const el = h('div', { class: 'menu', role: 'menu' });
+    const openSub = async (item: MenuItem, button: HTMLElement, focusIt: boolean) => {
+      const sub = await item.sub!();
+      if (!el.isConnected || (!focusIt && !button.matches(':hover'))) return;
+      const r = button.getBoundingClientRect();
+      show(sub, depth + 1, (m) => [r.right + m.offsetWidth > innerWidth ? r.left - m.offsetWidth : r.right, r.top - 5], focusIt);
+    };
+    const subs = new Map<HTMLElement, MenuItem>();
+    for (const item of list) {
+      if (!item) { el.append(h('hr')); continue; }
+      const button = h('button', {
+        role: item.checked === undefined ? 'menuitem' : 'menuitemcheckbox', 'aria-checked': item.checked, 'aria-haspopup': item.sub ? 'menu' : undefined,
+        class: item.danger ? 'danger' : '', disabled: item.disabled,
+        onclick: () => {
+          if (item.sub) return attempt(() => openSub(item, button, true));
+          closeMenu();
+          back?.focus();
+          attempt(item.run!);
+        },
+        onpointerenter: () => { if (item.sub) attempt(() => openSub(item, button, false)); else trim(depth + 1); },
+      }, h('span', { class: 'check' }, item.checked ? '✓' : ''), h('span', { class: 'label' }, item.label), item.sub ? icon('chevron') : item.key ? h('kbd', {}, item.key) : null);
+      if (item.sub) subs.set(button, item);
+      el.append(button);
+    }
+    el.addEventListener('keydown', (e) => {
+      const buttons = [...el.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')];
+      const at = buttons.indexOf(document.activeElement as HTMLButtonElement);
+      const sub = subs.get(document.activeElement as HTMLElement);
+      if (e.key === 'ArrowDown') buttons[(at + 1) % buttons.length]?.focus();
+      else if (e.key === 'ArrowUp') buttons.at(at - 1)?.focus();
+      else if (e.key === 'ArrowRight' && sub) attempt(() => openSub(sub, document.activeElement as HTMLElement, true));
+      else if (e.key === 'ArrowLeft' && depth) { trim(depth); [...levels[depth - 1].querySelectorAll('button')].find((b) => subs.has(b) || b.matches('[aria-haspopup]'))?.focus(); }
+      else if (e.key === 'ArrowLeft') onSide?.(-1);
+      else if (e.key === 'ArrowRight') onSide?.(1);
+      else return;
+      e.preventDefault();
+      e.stopPropagation();
+    });
+    document.body.append(el);
+    levels.push(el);
+    const [px, py] = at(el);
+    el.style.left = `${Math.max(4, Math.min(px, innerWidth - el.offsetWidth - 4))}px`;
+    el.style.top = `${Math.max(4, Math.min(py, innerHeight - el.offsetHeight - 4))}px`;
+    if (focus) el.querySelector<HTMLElement>('button:not(:disabled)')?.focus();
+  };
+  show(items, 0, () => [x, y], true);
+  document.addEventListener('pointerdown', away, true);
+  window.addEventListener('blur', blur);
+  document.addEventListener('keydown', escape, true);
+}
+
+export function menuUnder(anchor: HTMLElement, items: (MenuItem | null)[]) {
+  const r = anchor.getBoundingClientRect();
+  menu(r.left, r.bottom + 4, items);
+}
+
+/** A modal dialog. `submit` may throw to keep it open and show why. */
+export function dialog(opts: { title: string; body: Child[]; ok?: string; cancel?: string; danger?: boolean; /** Returning false keeps the dialog open. */ submit?: () => unknown; wide?: boolean; size?: string }): Promise<boolean> {
+  return new Promise((resolve) => {
+    const error = h('p', { class: 'error', role: 'alert' });
+    const ok = h('button', { class: opts.danger ? 'primary danger' : 'primary', type: 'submit' }, opts.ok ?? 'Aceptar');
+    let result = false;
+    const form = h('form', {
+      onsubmit: async (e: Event) => {
+        e.preventDefault();
+        ok.disabled = true;
+        error.textContent = '';
+        try {
+          if ((await opts.submit?.()) !== false) {
+            result = true;
+            el.close();
+          }
+        } catch (err) {
+          error.textContent = (err as Error).message;
+        }
+        ok.disabled = false;
+      },
+    }, h('h2', {}, opts.title), ...opts.body, error,
+      h('div', { class: 'buttons' },
+        opts.cancel === '' ? null : h('button', { type: 'button', onclick: () => el.close() }, opts.cancel ?? 'Cancelar'), ok));
+    const el = h('dialog', { class: opts.size ?? (opts.wide ? 'wide' : ''), onclose: () => { el.remove(); resolve(result); } }, form);
+    // Global shortcuts must not act behind a dialog.
+    el.addEventListener('keydown', (e) => e.stopPropagation());
+    document.body.append(el);
+    el.showModal();
+    const first = el.querySelector<HTMLInputElement>('input, textarea, select');
+    (first ?? ok).focus();
+  });
+}
+
+export async function ask(title: string, label: string, value: string, submit: (v: string) => unknown, ok = "Aceptar", select?: number, allowEmpty = false): Promise<void> {
+  const input = h('input', { value, 'aria-label': label, spellcheck: 'false' });
+  queueMicrotask(() => input.setSelectionRange(0, select ?? value.length));
+  await dialog({
+    title, ok, body: [h('label', {}, label, input)],
+    submit: () => {
+      const v = input.value.trim();
+      if (!v && !allowEmpty) throw new Error("Este campo no puede quedar vacío");
+      return submit(v);
+    },
+  });
+}
+
+export const confirm = (title: string, text: string, ok: string) => dialog({ title, body: [h('p', {}, text)], ok, danger: true });
+
+/** Makes a bar drag-resize something; double-click is left to the browser. */
+export function resizer(axis: 'x' | 'y', get: () => number, set: (px: number) => void, done: () => void): HTMLElement {
+  const bar = h('div', { class: `resizer ${axis}` });
+  bar.addEventListener('pointerdown', (e) => {
+    const start = axis === 'x' ? e.clientX : e.clientY;
+    const size = get();
+    bar.setPointerCapture(e.pointerId);
+    const move = (m: PointerEvent) => set(axis === 'x' ? size + m.clientX - start : size - (m.clientY - start));
+    bar.addEventListener('pointermove', move);
+    bar.addEventListener('lostpointercapture', () => { bar.removeEventListener('pointermove', move); done(); }, { once: true });
+    e.preventDefault();
+  });
+  return bar;
+}
+
+export function debounce(ms: number, f: () => void): () => void {
+  let t = 0;
+  return () => { clearTimeout(t); t = window.setTimeout(f, ms); };
+}
+
+export async function copy(text: string) {
+  // The clipboard API does not exist on plain http from another machine.
+  if (navigator.clipboard) await navigator.clipboard.writeText(text);
+  else {
+    const area = h('textarea', { value: text, style: 'position:fixed;opacity:0' });
+    (document.querySelector('dialog[open]') ?? document.body).append(area);
+    area.select();
+    document.execCommand('copy');
+    area.remove();
+  }
+  toast('Copiado');
+}

@@ -1,0 +1,420 @@
+use crate::Shared;
+use aide_core::{config::Settings, debug, files, git, history, libraries, lsp, project, run, search, term, tools, Error};
+use axum::{
+    extract::{DefaultBodyLimit, Path, Query, State},
+    http::StatusCode,
+    response::{IntoResponse, Response},
+    routing::{delete, get, post},
+    Json, Router,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::path::PathBuf;
+
+pub struct Failure(Error);
+
+impl From<Error> for Failure {
+    fn from(e: Error) -> Self {
+        Self(e)
+    }
+}
+
+impl IntoResponse for Failure {
+    fn into_response(self) -> Response {
+        let status = match self.0 {
+            Error::NotFound(_) => StatusCode::NOT_FOUND,
+            Error::Conflict(_) => StatusCode::CONFLICT,
+            Error::Invalid(_) => StatusCode::UNPROCESSABLE_ENTITY,
+            Error::Io(_) => StatusCode::INTERNAL_SERVER_ERROR,
+        };
+        (status, Json(json!({ "error": self.0.to_string() }))).into_response()
+    }
+}
+
+type Reply = Result<Json<Value>, Failure>;
+
+/// Runs engine code, which blocks, away from the threads that serve requests.
+async fn blocking<T, F>(f: F) -> Reply
+where
+    T: Serialize + Send + 'static,
+    F: FnOnce() -> aide_core::Result<T> + Send + 'static,
+{
+    let value = tokio::task::spawn_blocking(f)
+        .await
+        .map_err(|e| Error::Invalid(format!("Error interno: {e}")))??;
+    Ok(Json(serde_json::to_value(value).map_err(std::io::Error::from).map_err(Error::from)?))
+}
+
+pub fn routes() -> Router<Shared> {
+    Router::new()
+        .route("/api/info", get(info))
+        .route("/api/settings", post(settings))
+        .route("/api/browse", get(browse))
+        .route("/api/open", post(open))
+        .route("/api/tree", get(tree))
+        .route("/api/files", get(all_files))
+        .route("/api/file", get(read).put(write))
+        .route("/api/fs", post(change))
+        .route("/api/search", post(find))
+        .route("/api/replace", post(replace))
+        .route("/api/history", get(versions))
+        .route("/api/history/file", get(version))
+        .route("/api/project", get(project_settings).post(save_project_settings))
+        .route("/api/languages", post(save_languages))
+        .route("/api/libraries", get(all_libraries))
+        .route("/api/sources", post(sources))
+        .route("/api/archive", get(archive_list))
+        .route("/api/archive/file", get(archive_read))
+        .route("/api/tools", get(all_tools))
+        .route("/api/tools/{id}", post(install_tool).delete(remove_tool))
+        .route("/api/debug/plan", get(debug_plan))
+        .route("/api/debug/cargo", post(debug_cargo))
+        .route("/api/run", get(runnable).post(save_run))
+        .route("/api/git", get(git_status).post(git_action))
+        .route("/api/git/original", get(git_original))
+        .route("/api/lsp", get(lsp_info))
+        .route("/api/terms", get(terms).post(new_term))
+        .route("/api/terms/{id}", delete(close_term))
+        .route("/api/terms/{id}/stop", post(stop_term))
+        .layer(DefaultBodyLimit::max(64 * 1024 * 1024))
+}
+
+async fn info(State(app): State<Shared>) -> Reply {
+    blocking(move || {
+        Ok(json!({
+            "version": env!("CARGO_PKG_VERSION"),
+            "os": std::env::consts::OS,
+            "arch": std::env::consts::ARCH,
+            "home": dirs_home(),
+            "recent": app.config.recent(),
+            "settings": app.config.settings(),
+            "listening_lan": app.addr.ip().is_unspecified(),
+            "url": app.url(),
+            "languages": run::languages(&app.config),
+            "custom_languages": run::custom_languages(&app.config),
+        }))
+    })
+    .await
+}
+
+fn dirs_home() -> String {
+    std::env::home_dir().unwrap_or_else(|| PathBuf::from("/")).to_string_lossy().into_owned()
+}
+
+async fn settings(State(app): State<Shared>, Json(s): Json<Settings>) -> Reply {
+    blocking(move || app.config.save_settings(&s)).await
+}
+
+#[derive(Deserialize)]
+struct At {
+    #[serde(default)]
+    root: PathBuf,
+    #[serde(default)]
+    path: String,
+}
+
+async fn browse(Query(q): Query<At>) -> Reply {
+    blocking(move || {
+        let path = PathBuf::from(&q.path);
+        if !path.is_absolute() {
+            return Err(Error::Invalid("Escribe una ruta absoluta".into()));
+        }
+        Ok(json!({
+            "path": path.to_string_lossy(),
+            "parent": path.parent().map(|p| p.to_string_lossy()),
+            "dirs": files::browse(&path)?,
+        }))
+    })
+    .await
+}
+
+#[derive(Deserialize)]
+struct Open {
+    path: PathBuf,
+    #[serde(default)]
+    create: bool,
+}
+
+async fn open(State(app): State<Shared>, Json(o): Json<Open>) -> Reply {
+    blocking(move || {
+        if !o.path.is_absolute() {
+            return Err(Error::Invalid("Escribe una ruta absoluta".into()));
+        }
+        if o.create {
+            std::fs::create_dir_all(&o.path)?;
+        }
+        if !o.path.is_dir() {
+            return Err(Error::NotFound(o.path.display().to_string()));
+        }
+        // Dropping `.` and trailing slashes gives each project a single identity.
+        let path: PathBuf = o.path.components().collect();
+        let root = path.to_string_lossy().into_owned();
+        app.config.add_recent(&root)?;
+        let name = path.file_name().map_or(root.clone(), |n| n.to_string_lossy().into_owned());
+        Ok(json!({ "root": root, "name": name }))
+    })
+    .await
+}
+
+async fn tree(Query(q): Query<At>) -> Reply {
+    blocking(move || files::list(&q.root, &q.path)).await
+}
+
+async fn all_files(Query(q): Query<At>) -> Reply {
+    blocking(move || Ok(search::files(&q.root))).await
+}
+
+async fn read(Query(q): Query<At>) -> Reply {
+    blocking(move || files::read(&q.root, &q.path)).await
+}
+
+#[derive(Deserialize)]
+struct Write {
+    root: PathBuf,
+    path: String,
+    content: String,
+    version: Option<String>,
+}
+
+async fn write(Json(w): Json<Write>) -> Reply {
+    blocking(move || files::write(&w.root, &w.path, &w.content, w.version.as_deref())).await
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case")]
+enum Change {
+    CreateFile { root: PathBuf, path: String },
+    CreateDir { root: PathBuf, path: String },
+    Rename { root: PathBuf, path: String, to: String },
+    Delete { root: PathBuf, path: String },
+}
+
+async fn change(Json(c): Json<Change>) -> Reply {
+    blocking(move || match c {
+        Change::CreateFile { root, path } => files::create(&root, &path, false),
+        Change::CreateDir { root, path } => files::create(&root, &path, true),
+        Change::Rename { root, path, to } => files::rename(&root, &path, &to),
+        Change::Delete { root, path } => files::delete(&root, &path),
+    })
+    .await
+}
+
+#[derive(Deserialize)]
+struct Find {
+    root: PathBuf,
+    #[serde(flatten)]
+    query: search::Query,
+}
+
+async fn find(Json(f): Json<Find>) -> Reply {
+    blocking(move || search::text(&f.root, &f.query)).await
+}
+
+async fn runnable(State(app): State<Shared>, Query(q): Query<At>) -> Reply {
+    blocking(move || {
+        let file = if q.path.is_empty() { None } else { run::for_file(&app.config, &q.root, &q.path)? };
+        Ok(json!({ "file": file, "project": run::for_project(&q.root) }))
+    })
+    .await
+}
+
+#[derive(Deserialize)]
+struct SaveRun {
+    root: PathBuf,
+    configs: Vec<run::RunConfig>,
+}
+
+async fn save_run(Json(s): Json<SaveRun>) -> Reply {
+    blocking(move || run::save_custom(&s.root, &s.configs)).await
+}
+
+async fn git_status(Query(q): Query<At>) -> Reply {
+    blocking(move || git::status(&q.root)).await
+}
+
+async fn git_original(Query(q): Query<At>) -> Reply {
+    blocking(move || git::original(&q.root, &q.path)).await
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case")]
+enum GitAction {
+    Init { root: PathBuf },
+    Commit { root: PathBuf, paths: Vec<String>, message: String, #[serde(default)] amend: bool },
+    Revert { root: PathBuf, path: String },
+    Branches { root: PathBuf },
+    Run { root: PathBuf, args: Vec<String> },
+    Switch { root: PathBuf, branch: String, #[serde(default)] create: bool },
+}
+
+async fn git_action(Json(a): Json<GitAction>) -> Reply {
+    blocking(move || {
+        Ok(match a {
+            GitAction::Init { root } => json!(git::init(&root)?),
+            GitAction::Commit { root, paths, message, amend } => json!(git::commit(&root, &paths, &message, amend)?),
+            GitAction::Revert { root, path } => json!(git::revert(&root, &path)?),
+            GitAction::Branches { root } => json!(git::branches(&root)?),
+            GitAction::Run { root, args } => json!(git::run(&root, &args)?),
+            GitAction::Switch { root, branch, create } => json!(git::switch(&root, &branch, create)?),
+        })
+    })
+    .await
+}
+
+#[derive(Deserialize)]
+struct Lang {
+    language: String,
+    root: PathBuf,
+}
+
+#[derive(Deserialize)]
+struct Replace {
+    root: PathBuf,
+    with: String,
+    paths: Vec<String>,
+    #[serde(flatten)]
+    query: search::Query,
+}
+
+async fn replace(Json(r): Json<Replace>) -> Reply {
+    blocking(move || search::replace(&r.root, &r.query, &r.with, &r.paths)).await
+}
+
+async fn versions(Query(q): Query<At>) -> Reply {
+    blocking(move || history::list(&q.root, &q.path)).await
+}
+
+#[derive(Deserialize)]
+struct AtTime {
+    root: PathBuf,
+    path: String,
+    time: u64,
+}
+
+async fn version(Query(q): Query<AtTime>) -> Reply {
+    blocking(move || history::read(&q.root, &q.path, q.time)).await
+}
+
+async fn project_settings(Query(q): Query<At>) -> Reply {
+    blocking(move || {
+        let python = aide_core::python::interpreter(&q.root, &q.root);
+        Ok(json!({ "settings": project::settings(&q.root), "python": python }))
+    })
+    .await
+}
+
+#[derive(Deserialize)]
+struct SaveProject {
+    root: PathBuf,
+    settings: project::ProjectSettings,
+}
+
+async fn save_project_settings(Json(s): Json<SaveProject>) -> Reply {
+    blocking(move || project::save(&s.root, &s.settings)).await
+}
+
+/// Replaces the user's own languages; the built-in ones are not stored.
+async fn save_languages(State(app): State<Shared>, Json(l): Json<Vec<run::Language>>) -> Reply {
+    blocking(move || {
+        let json = serde_json::to_vec_pretty(&l).map_err(std::io::Error::from)?;
+        Ok(std::fs::write(app.config.dir().join("languages.json"), json)?)
+    })
+    .await
+}
+
+async fn all_libraries(Query(q): Query<At>) -> Reply {
+    blocking(move || Ok(libraries::of_project(&q.root))).await
+}
+
+async fn sources(Json(jars): Json<Vec<PathBuf>>) -> Reply {
+    blocking(move || Ok(jars.iter().map(|j| libraries::with_sources(j)).collect::<Vec<_>>())).await
+}
+
+async fn archive_list(Query(q): Query<At>) -> Reply {
+    blocking(move || libraries::archive_list(&q.root, &q.path)).await
+}
+
+async fn archive_read(Query(q): Query<At>) -> Reply {
+    blocking(move || libraries::archive_read(&q.root, &q.path)).await
+}
+
+async fn all_tools() -> Reply {
+    blocking(|| Ok(tools::list())).await
+}
+
+/// Installs in a terminal of the project, where the user can watch and cancel it.
+async fn install_tool(State(app): State<Shared>, Path(id): Path<String>, Json(at): Json<At>) -> Reply {
+    blocking(move || {
+        let exe = std::env::current_exe()?.to_string_lossy().into_owned();
+        // On Linux, a program replaced while running gets this suffix.
+        let exe = exe.trim_end_matches(" (deleted)").to_owned();
+        let title = format!("Instalar {id}");
+        let spawn = json!({ "root": at.root, "title": title, "argv": [exe, "install", id] });
+        let spawn: term::Spawn = serde_json::from_value(spawn).map_err(std::io::Error::from)?;
+        Ok(app.terminals.spawn(spawn)?.info())
+    })
+    .await
+}
+
+async fn remove_tool(Path(id): Path<String>) -> Reply {
+    blocking(move || tools::remove(&id)).await
+}
+
+#[derive(Deserialize)]
+struct DebugWhat {
+    root: PathBuf,
+    path: Option<String>,
+    command: Option<String>,
+    #[serde(default)]
+    cwd: String,
+}
+
+async fn debug_plan(Query(d): Query<DebugWhat>) -> Reply {
+    blocking(move || match (d.path, d.command) {
+        (Some(path), _) => debug::for_file(&d.root, &path),
+        (_, Some(command)) => debug::for_command(&d.root, &command, &d.cwd),
+        _ => Err(Error::Invalid("Falta qué depurar".into())),
+    })
+    .await
+}
+
+#[derive(Deserialize)]
+struct CargoBuild {
+    root: PathBuf,
+    cwd: String,
+    args: Vec<String>,
+}
+
+async fn debug_cargo(Json(c): Json<CargoBuild>) -> Reply {
+    blocking(move || debug::cargo_binary(&c.root, &c.cwd, &c.args)).await
+}
+
+async fn lsp_info(Query(l): Query<Lang>) -> Reply {
+    blocking(move || Ok(lsp::find(&l.language, &l.root))).await
+}
+
+async fn terms(State(app): State<Shared>, Query(q): Query<At>) -> Reply {
+    blocking(move || Ok(app.terminals.list(&q.root))).await
+}
+
+async fn new_term(State(app): State<Shared>, Json(s): Json<term::Spawn>) -> Reply {
+    blocking(move || Ok(app.terminals.spawn(s)?.info())).await
+}
+
+async fn close_term(State(app): State<Shared>, Path(id): Path<u64>) -> Reply {
+    blocking(move || {
+        app.terminals.close(id);
+        Ok(())
+    })
+    .await
+}
+
+async fn stop_term(State(app): State<Shared>, Path(id): Path<u64>) -> Reply {
+    blocking(move || {
+        if let Some(s) = app.terminals.get(id) {
+            s.kill();
+        }
+        Ok(())
+    })
+    .await
+}

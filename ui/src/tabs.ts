@@ -1,0 +1,377 @@
+import * as monaco from 'monaco-editor';
+import { api, basename, project } from './api';
+import { closeDoc, Doc, getDoc, loadDoc, normal, onDocChange, reload, save, uriOf, isReadOnly } from './docs';
+import { attempt, confirm, copy, fileIcon, h, iconButton, menu, MenuItem, toast } from './dom';
+import { attach } from './lsp';
+import { editorOptions, onPrefs } from './prefs';
+
+type Editor = monaco.editor.IStandaloneCodeEditor;
+interface Diff { original: monaco.editor.ITextModel; modified: monaco.editor.ITextModel; own: monaco.editor.ITextModel[] }
+interface Tab { id: string; title: string; doc?: Doc; diff?: Diff; el: HTMLElement; view?: monaco.editor.ICodeEditorViewState | null }
+
+export const onActive: (() => void)[] = [];
+export const onCursor: (() => void)[] = [];
+/** Lets other modules add behaviour to every editor, present and future. */
+const extensions: ((e: Editor) => void)[] = [];
+export function extendEditors(f: (e: Editor) => void) {
+  extensions.push(f);
+  panes.forEach((p) => f(p.editor));
+}
+export const tabMenu: ((doc: Doc) => (MenuItem | null)[])[] = [];
+
+/** Most recent first, for "recent files". */
+let recent: string[] = [];
+let quiet = false; // while restoring, do not rewrite what is being restored
+
+class Pane {
+  tabs: Tab[] = [];
+  current: Tab | null = null;
+  readonly strip = h('div', { class: 'tabs', role: 'tablist', 'aria-label': 'Archivos abiertos' });
+  readonly banner = h('div', { class: 'banner', hidden: true });
+  readonly empty = h('div', { class: 'empty' });
+  readonly host = h('div', { class: 'editor-host', hidden: true });
+  readonly diffHost = h('div', { class: 'editor-host', hidden: true });
+  readonly el = h('div', { class: 'pane' }, this.strip, this.banner, h('div', { class: 'editor-stack' }, this.empty, this.host, this.diffHost));
+  readonly editor: Editor;
+  diffEditor: monaco.editor.IStandaloneDiffEditor | null = null;
+
+  constructor() {
+    this.editor = monaco.editor.create(this.host, {
+      model: null, automaticLayout: true, scrollBeyondLastLine: false, renderLineHighlight: 'all', bracketPairColorization: { enabled: false },
+      'semanticHighlighting.enabled': true, fixedOverflowWidgets: true, padding: { top: 6 }, glyphMargin: true, folding: true,
+      // At a definition, Ctrl+click shows where it is used instead.
+      gotoLocation: { alternativeDefinitionCommand: 'editor.action.goToReferences', multipleDefinitions: 'peek', multipleReferences: 'peek' },
+      ...editorOptions(),
+    });
+    this.editor.onDidChangeCursorPosition(() => onCursor.forEach((f) => f()));
+    this.el.addEventListener('focusin', () => focusPane(this));
+    this.el.addEventListener('pointerdown', () => focusPane(this), true);
+    extensions.forEach((f) => f(this.editor));
+  }
+
+  add(id: string, title: string, doc?: Doc, diff?: Diff): Tab {
+    const tab: Tab = { id, title, doc, diff, el: h('div', {
+      class: `tab${doc?.dirty ? ' dirty' : ''}`, role: 'tab', tabindex: '0', title: doc?.path ?? title,
+      onclick: () => this.activate(tab),
+      onkeydown: (e: KeyboardEvent) => { if (e.key === 'Enter') this.activate(tab); },
+      onauxclick: (e: MouseEvent) => { if (e.button === 1) this.close(tab); },
+      oncontextmenu: (e: MouseEvent) => {
+        e.preventDefault();
+        this.activate(tab);
+        menu(e.clientX, e.clientY, [
+          { label: 'Cerrar', run: () => this.close(tab) },
+          { label: 'Cerrar las demás', run: () => this.closeMany((t) => t !== tab) },
+          { label: 'Cerrar las de la derecha', run: () => this.closeMany((t) => this.tabs.indexOf(t) > this.tabs.indexOf(tab)) },
+          { label: 'Cerrar todas', run: () => this.closeMany(() => true) },
+          null,
+          { label: 'Dividir a la derecha', run: () => split('row') },
+          { label: 'Dividir abajo', run: () => split('column') },
+          ...(doc ? [null, { label: 'Copiar ruta', run: () => copy(doc.path) }, ...tabMenu.flatMap((f) => f(doc))] : []),
+        ]);
+      },
+    }, fileIcon(title), h('span', { class: 'name' }, title),
+      iconButton('close', `Cerrar ${title}`, (e) => { e.stopPropagation(); this.close(tab); })) };
+    this.tabs.push(tab);
+    this.strip.append(tab.el);
+    return tab;
+  }
+
+  activate(tab: Tab) {
+    if (this.current && !this.current.diff) this.current.view = this.editor.saveViewState();
+    this.current = tab;
+    for (const t of this.tabs) {
+      t.el.classList.toggle('active', t === tab);
+      t.el.setAttribute('aria-selected', String(t === tab));
+    }
+    tab.el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    this.empty.hidden = true;
+    this.host.hidden = !!tab.diff;
+    this.diffHost.hidden = !tab.diff;
+    if (tab.diff) {
+      this.diffEditor ??= monaco.editor.createDiffEditor(this.diffHost, {
+        automaticLayout: true, originalEditable: false, scrollBeyondLastLine: false, ...editorOptions(), codeLens: false,
+      });
+      this.diffEditor.setModel(tab.diff);
+      this.diffEditor.updateOptions({ readOnly: !tab.doc || isReadOnly(tab.doc) });
+    } else if (tab.doc) {
+      this.editor.setModel(tab.doc.model);
+      this.editor.updateOptions({ readOnly: isReadOnly(tab.doc) });
+      if (tab.view) this.editor.restoreViewState(tab.view);
+      const path = tab.doc.path;
+      if (!tab.doc.external) recent = [path, ...recent.filter((p) => p !== path)];
+      void attach(tab.doc);
+    }
+    focusPane(this, true);
+    if (!tab.diff) this.editor.focus();
+    this.showBanner();
+    remember();
+  }
+
+  drop(tab: Tab) {
+    const at = this.tabs.indexOf(tab);
+    if (at < 0) return;
+    this.tabs.splice(at, 1);
+    tab.el.remove();
+    if (tab === this.current) {
+      this.current = null;
+      const next = this.tabs[at] ?? this.tabs[at - 1];
+      if (next) this.activate(next);
+      else {
+        this.editor.setModel(null);
+        this.host.hidden = this.diffHost.hidden = true;
+        this.empty.hidden = false;
+        this.showBanner();
+        onActive.forEach((f) => f());
+      }
+    }
+    if (tab.diff) {
+      if (this.diffEditor?.getModel()?.original === tab.diff.original) this.diffEditor.setModel(null);
+      tab.diff.own.forEach((m) => m.dispose());
+    }
+    if (tab.doc && !allTabs().some((t) => t.doc === tab.doc)) closeDoc(tab.doc);
+    if (!this.tabs.length && panes.length > 1) {
+      panes.splice(panes.indexOf(this), 1);
+      this.el.remove();
+      this.editor.dispose();
+      this.diffEditor?.dispose();
+      focusPane(panes[0], true);
+    }
+    remember();
+  }
+
+  close(tab: Tab) {
+    attempt(async () => {
+      const d = tab.doc;
+      if (d?.dirty && allTabs().filter((t) => t.doc === d).length === 1) {
+        if (!d.conflict) await save(d);
+        if (d.dirty && !(await confirm('Hay cambios sin guardar', `Si cierras ${d.name} se perderán.`, 'Descartar cambios'))) return;
+      }
+      this.drop(tab);
+    });
+  }
+  closeMany(which: (t: Tab) => boolean) { this.tabs.filter(which).forEach((t) => this.close(t)); }
+
+  showBanner() {
+    const d = this.current?.doc;
+    this.banner.hidden = !d || (!d.conflict && !d.external);
+    if (!d || this.banner.hidden) return;
+    if (d.external) return this.banner.replaceChildren('Código de una librería, solo lectura');
+    const gone = d.conflict === 'deleted';
+    this.banner.replaceChildren(
+      gone ? 'Este archivo se ha borrado del disco.' : 'Otro programa ha cambiado este archivo y tienes cambios sin guardar.',
+      h('button', { onclick: () => attempt(() => save(d, true)) }, gone ? 'Volver a crearlo' : 'Conservar los míos'),
+      h('button', { onclick: () => attempt(() => (gone ? this.current && this.drop(this.current) : reload(d))) }, gone ? 'Cerrar' : 'Cargar los del disco'));
+  }
+}
+
+const panes: Pane[] = [];
+let focused: Pane;
+export const editorArea = h('main', { class: 'editor-area' });
+
+function focusPane(p: Pane, force = false) {
+  if (focused === p && !force) return;
+  focused = p;
+  panes.forEach((x) => x.el.classList.toggle('focused', x === p && panes.length > 1));
+  onActive.forEach((f) => f());
+}
+function addPane() {
+  const p = new Pane();
+  panes.push(p);
+  editorArea.append(p.el);
+  return p;
+}
+focused = addPane();
+
+const allTabs = () => panes.flatMap((p) => p.tabs);
+export const activeEditor = () => (focused.current?.diff && focused.diffEditor ? focused.diffEditor.getModifiedEditor() as Editor : focused.editor);
+export const codeEditors = () => panes.map((p) => p.editor);
+
+onPrefs.push(() => {
+  for (const p of panes) {
+    p.editor.updateOptions(editorOptions());
+    p.diffEditor?.updateOptions({ ...editorOptions(), codeLens: false });
+  }
+});
+document.fonts.load("13px 'JetBrains Mono Variable'").then(() => monaco.editor.remeasureFonts());
+
+export function setEmpty(...content: Node[]) { panes[0].empty.replaceChildren(...content); }
+export const activeDoc = () => focused.current?.doc ?? null;
+export const activePath = () => (focused.current?.doc && !focused.current.doc.external ? focused.current.doc.path : null);
+export const recentPaths = () => recent;
+const pathsIn = (p: Pane) => p.tabs.filter((t) => !t.diff && t.doc && !t.doc.external).map((t) => t.doc!.path);
+export const openPaths = () => panes.flatMap(pathsIn);
+
+const storage = () => `ai-ide.tabs:${project.root}`;
+function remember() {
+  if (quiet) return;
+  localStorage.setItem(storage(), JSON.stringify({
+    panes: panes.map((p) => ({ open: pathsIn(p), active: p.current?.doc?.path })),
+    column: editorArea.classList.contains('column'), recent: recent.slice(0, 50),
+  }));
+}
+
+export async function restoreTabs() {
+  let saved: { panes?: { open: string[]; active?: string }[]; column?: boolean; open?: string[]; active?: string; recent?: string[] } | null;
+  try { saved = JSON.parse(localStorage.getItem(storage()) ?? 'null'); } catch { return; }
+  if (!saved) return;
+  quiet = true;
+  editorArea.classList.toggle('column', !!saved.column);
+  for (const [i, s] of (saved.panes ?? [{ open: saved.open ?? [], active: saved.active }]).entries()) {
+    // Files deleted since then are skipped quietly.
+    const docs = (await Promise.all(s.open.map((p) => loadDoc(uriOf(p)).catch(() => null)))).filter((d) => d !== null);
+    if (!docs.length) continue;
+    const pane = i ? addPane() : panes[0];
+    docs.forEach((d) => pane.add(d.uri, d.name, d));
+    pane.activate(pane.tabs.find((t) => t.doc!.path === s.active) ?? pane.tabs[0]);
+  }
+  recent = saved.recent ?? recent;
+  quiet = false;
+}
+
+// ---------- Opening, with back and forward ----------
+
+interface Place { uri: string; line: number; column: number }
+const past: Place[] = [];
+const future: Place[] = [];
+
+function here(): Place | null {
+  const doc = activeDoc();
+  const p = focused.editor.getPosition();
+  return doc && p && !focused.current!.diff ? { uri: doc.uri, line: p.lineNumber, column: p.column } : null;
+}
+function note() {
+  const p = here();
+  const last = past.at(-1);
+  if (!p || (last?.uri === p.uri && last.line === p.line)) return;
+  past.push(p);
+  if (past.length > 100) past.shift();
+  future.length = 0;
+}
+async function travel(from: Place[], to: Place[]) {
+  const now = here();
+  let p = from.pop();
+  if (p && now && p.uri === now.uri && p.line === now.line) p = from.pop();
+  if (!p) return;
+  if (now) to.push(now);
+  await show(p.uri, new monaco.Range(p.line, p.column, p.line, p.column));
+}
+export const back = () => travel(past, future);
+export const forward = () => travel(future, past);
+export const canGoBack = () => past.length > 0;
+export const canGoForward = () => future.length > 0;
+
+export async function openFile(path: string, at?: monaco.IRange) { return openUri(uriOf(path), at); }
+export async function openUri(uri: string, at?: monaco.IRange) {
+  note();
+  await show(uri, at);
+}
+
+async function show(uri: string, at?: monaco.IRange) {
+  const pane = focused;
+  const doc = await loadDoc(uri);
+  const tab = pane.tabs.find((t) => t.id === doc.uri) ?? pane.add(doc.uri, doc.name, doc);
+  if (tab !== pane.current) pane.activate(tab);
+  if (at) {
+    pane.editor.setSelection(at);
+    pane.editor.revealRangeInCenterIfOutsideViewport(at);
+  }
+  pane.editor.focus();
+}
+
+function showDiff(id: string, title: string, make: () => { doc?: Doc; diff: Diff }) {
+  const old = focused.tabs.find((t) => t.id === id);
+  if (old) focused.drop(old);
+  const { doc, diff } = make();
+  focused.activate(focused.add(id, title, doc, diff));
+}
+
+/** Compares an earlier text with the file as it is now, which can be edited. */
+export async function compareWithFile(path: string, label: string, before: string) {
+  const doc = await loadDoc(uriOf(path));
+  showDiff(`diff:${label}:${path}`, `${doc.name} (${label})`, () => {
+    const original = monaco.editor.createModel(before, doc.model.getLanguageId());
+    return { doc, diff: { original, modified: doc.model, own: [original] } };
+  });
+}
+export const openDiff = async (path: string) => compareWithFile(path, 'cambios', await api.gitOriginal(path));
+
+export function compareTexts(path: string, label: string, before: string, after: string) {
+  showDiff(`diff:${label}:${path}`, `${basename(path)} (${label})`, () => {
+    // The scheme keeps language servers away from these texts.
+    const make = (text: string, side: string) => {
+      const uri = monaco.Uri.from({ scheme: 'compare', path: `/${side}/${path}`, query: `${label}-${Date.now()}` });
+      return monaco.editor.createModel(text, undefined, uri);
+    };
+    const [original, modified] = [make(before, 'a'), make(after, 'b')];
+    return { diff: { original, modified, own: [original, modified] } };
+  });
+}
+
+export function split(direction: 'row' | 'column') {
+  const tab = focused.current;
+  if (!tab?.doc) return;
+  editorArea.classList.toggle('column', direction === 'column');
+  const view = focused.editor.saveViewState();
+  const pane = panes.find((p) => p !== focused) ?? addPane();
+  const same = pane.tabs.find((t) => t.id === tab.doc!.uri) ?? pane.add(tab.doc.uri, tab.doc.name, tab.doc);
+  same.view = view;
+  pane.activate(same);
+}
+export const isSplit = () => panes.length > 1;
+export function unsplit() {
+  const [first, ...rest] = panes;
+  const active = activeDoc();
+  for (const p of rest) {
+    for (const t of [...p.tabs]) {
+      if (t.doc && !t.diff && !first.tabs.some((x) => x.id === t.id)) first.add(t.id, t.title, t.doc);
+      p.drop(t);
+    }
+  }
+  const t = first.tabs.find((x) => x.doc === active);
+  if (t) first.activate(t);
+}
+export const otherPane = () => {
+  const p = panes.find((x) => x !== focused);
+  if (p?.current) p.activate(p.current);
+};
+
+export const closeActive = () => { if (focused.current) focused.close(focused.current); };
+export const closeOthers = () => focused.closeMany((t) => t !== focused.current);
+export const closeAll = () => panes.forEach((p) => p.closeMany(() => true));
+
+/** After a rename or delete in the tree: drops tabs of files that are gone, reopens moved ones. */
+export async function pathsMoved(from: string, to: string | null) {
+  const inside = (p: string) => p === from || p.startsWith(`${from}/`);
+  const wasActive = activeDoc()?.path;
+  const targets: string[] = [];
+  for (const p of [...panes]) {
+    for (const t of p.tabs.filter((x) => x.doc && !x.doc.external && inside(x.doc.path))) {
+      if (!t.diff) targets.push(t.doc!.path);
+      p.drop(t);
+    }
+  }
+  if (to === null) return;
+  for (const p of [...new Set(targets)].sort((a, b) => Number(a === wasActive) - Number(b === wasActive))) await openFile(to + p.slice(from.length));
+}
+
+export function cycle(step: number) {
+  const { tabs, current } = focused;
+  if (current && tabs.length > 1) focused.activate(tabs[(tabs.indexOf(current) + step + tabs.length) % tabs.length]);
+}
+
+onDocChange.push((d) => {
+  for (const t of allTabs()) if (t.doc === d) t.el.classList.toggle('dirty', d.dirty);
+  for (const p of panes) if (p.current?.doc === d) p.showBanner();
+});
+
+monaco.editor.registerEditorOpener({
+  openCodeEditor(source, resource, at) {
+    const pane = panes.find((p) => p.editor === source);
+    if (pane) focusPane(pane);
+    const range = at && ('startLineNumber' in at ? at : { startLineNumber: at.lineNumber, startColumn: at.column, endLineNumber: at.lineNumber, endColumn: at.column });
+    openUri(resource.toString(), range).catch((e: Error) => toast(e.message, 'error'));
+    return true;
+  },
+});
+
+export const isOpen = (uri: string) => !!getDoc(normal(uri));

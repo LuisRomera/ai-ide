@@ -1,0 +1,480 @@
+import '@fontsource-variable/jetbrains-mono/wght.css';
+import * as monaco from 'monaco-editor';
+import './languages';
+import './style.css';
+import { api, dirname, project } from './api';
+import * as bp from './breakpoints';
+import { commands, execute, handleKey, item, items, keyOf, register, showKey } from './commands';
+import * as dbg from './debug';
+import { breakpointsDialog, buildTools, debugPanel, evaluateDialog, focusConsole, watchSelection } from './debugpanel';
+import { absolute, allDocs, beforeSave, checkDisk, onDocSaved, reload, saveAll, saveByUser } from './docs';
+import { attempt, copy, debounce, dialog, h, icon, iconButton, menuUnder, MenuItem, resizer, toast } from './dom';
+import * as git from './git';
+import { hooks, onStatus, restart, states } from './lsp';
+import { menuBar } from './menubar';
+import { palette } from './palette';
+import { branchButton, commitPanel, focusSearch, loadTodos, problemCount, problemsPanel, projectTitle, refreshGit, searchPanel, todoPanel } from './panels';
+import { applyPrefs, prefs, theme } from './prefs';
+import { canRun, debug, edit as editRuns, loadRun, run, runBar, runFile, runWithArguments } from './run';
+import { keymapText, openSettings } from './settings';
+import * as tabs from './tabs';
+import { adopt, focusTerminal, isRunning, openTerminal, restoreTerminals, setShowTerminals, stopCommand, terminalPanel } from './terminal';
+import * as tree from './tree';
+import { hierarchy, showUsages, usagesHooks, usagesPanel } from './usages';
+import { chooseProject, goTo, welcome } from './welcome';
+
+const app = document.getElementById('app')!;
+const { activeDoc, activeEditor, activePath } = tabs;
+
+// ---------- Panels ----------
+
+const layout = { side: 'project', sideWidth: 270, bottom: '', bottomHeight: 260, ...stored() };
+function stored() { try { return JSON.parse(localStorage.getItem('ai-ide.layout') ?? '{}'); } catch { return {}; } }
+
+interface Panel { el: HTMLElement; icon: string; label: string; key: string; open?: () => unknown }
+const sides: Record<string, Panel> = {
+  project: { el: tree.treePanel, icon: 'folder', label: 'Proyecto', key: 'Alt+1' },
+  commit: { el: commitPanel, icon: 'commit', label: 'Commit', key: 'Alt+0' },
+  search: { el: searchPanel, icon: 'search', label: 'Buscar en el proyecto', key: 'Ctrl+Shift+F' },
+};
+const bottoms: Record<string, Panel> = {
+  usages: { el: usagesPanel, icon: 'usages', label: 'Usos', key: 'Alt+3' },
+  debug: { el: debugPanel, icon: 'debug', label: 'Depurar', key: 'Alt+5' },
+  todo: { el: todoPanel, icon: 'todo', label: 'TODO', key: '', open: loadTodos },
+  git: { el: git.logPanel, icon: 'branch', label: 'Git', key: 'Alt+9', open: git.loadLog },
+  problems: { el: problemsPanel, icon: 'problems', label: 'Problemas', key: 'Alt+6' },
+  terminal: { el: terminalPanel, icon: 'terminal', label: 'Terminal', key: 'Alt+F12' },
+};
+
+const side = h('aside', { class: 'side' }, ...Object.values(sides).map((s) => s.el));
+const bottom = h('section', { class: 'bottom' }, ...Object.values(bottoms).map((b) => b.el));
+const buttons = new Map<string, HTMLButtonElement>();
+const button = (id: string, p: Panel, toggle: () => void) => {
+  const b = iconButton(p.icon, p.label + (p.key ? ` (${showKey(p.key)})` : ''), toggle);
+  buttons.set(id, b);
+  return b;
+};
+const strip = h('nav', { class: 'strip', 'aria-label': 'Paneles' },
+  ...Object.entries(sides).map(([id, p]) => button(id, p, () => showSide(id, true))),
+  h('span', { class: 'spacer' }),
+  ...Object.entries(bottoms).map(([id, p]) => button(id, p, () => showBottom(id, true))));
+buttons.get('problems')!.append(problemCount);
+
+const sideBar = resizer('x', () => side.offsetWidth, (w) => { layout.sideWidth = Math.max(160, Math.min(w, innerWidth - 300)); arrange(); }, remember);
+const bottomBar = resizer('y', () => bottom.offsetHeight, (x) => { layout.bottomHeight = Math.max(90, Math.min(x, innerHeight - 200)); arrange(); }, remember);
+
+function remember() { localStorage.setItem('ai-ide.layout', JSON.stringify(layout)); }
+function arrange() {
+  side.hidden = sideBar.hidden = !layout.side;
+  bottom.hidden = bottomBar.hidden = !layout.bottom;
+  side.style.width = `${layout.sideWidth}px`;
+  bottom.style.height = `${layout.bottomHeight}px`;
+  for (const [id, p] of Object.entries(sides)) p.el.hidden = id !== layout.side;
+  for (const [id, p] of Object.entries(bottoms)) p.el.hidden = id !== layout.bottom;
+  for (const [id, b] of buttons) b.setAttribute('aria-pressed', String(id === layout.side || id === layout.bottom));
+}
+function showSide(id: string, toggle = false) {
+  layout.side = toggle && layout.side === id ? '' : id;
+  arrange();
+  remember();
+  if (!layout.side) activeEditor().focus();
+  if (layout.side === 'project') tree.treePanel.querySelector<HTMLElement>('.tree')!.focus();
+}
+/** From the keyboard: go to the panel, or hide it when already there. */
+function goSide(id: string) { showSide(id, sides[id].el.contains(document.activeElement)); }
+function showBottom(id: string, toggle = false) {
+  layout.bottom = toggle && layout.bottom === id ? '' : id;
+  arrange();
+  remember();
+  if (layout.bottom === id) attempt(() => bottoms[id].open?.());
+}
+function toggleTerminal() {
+  showBottom('terminal', true);
+  if (layout.bottom === 'terminal') focusTerminal();
+  else activeEditor().focus();
+}
+function hidePanels() {
+  if (layout.side || layout.bottom) {
+    hidden = { side: layout.side, bottom: layout.bottom };
+    Object.assign(layout, { side: '', bottom: '' });
+  } else Object.assign(layout, hidden);
+  arrange();
+  remember();
+}
+let hidden = { side: 'project', bottom: '' };
+
+// ---------- Commands ----------
+
+const selection = () => { const e = activeEditor(); const s = e.getSelection(); return (s && e.getModel()?.getValueInRange(s)) ?? ''; };
+const findInFiles = (replace: boolean) => () => { showSide('search'); focusSearch(selection(), replace); };
+const hasDoc = () => !!activeDoc();
+const editable = () => hasDoc() && !activeDoc()!.external;
+/** In the text itself: the boxes to find or rename inside the editor keep their own keys. */
+const editorFocused = () => hasDoc() && activeEditor().hasTextFocus();
+const paused = () => dbg.paused();
+const trigger = (id: string, args: unknown = null) => () => { const e = activeEditor(); e.focus(); e.trigger('menu', id, args); };
+
+/** A command of the editor. In a menu it works even if the editor lost the focus. */
+const ed = (id: string, name: string, key: string, action: string, args?: unknown) =>
+  ({ id, name, key, run: trigger(action, args), when: () => hasDoc() && (editorFocused() || !!document.querySelector('.menu')) });
+const action = (kind: string) => ({ kind, apply: 'never', preferred: false });
+
+const clip = (what: 'cut' | 'copy' | 'paste') => async () => {
+  const e = activeEditor();
+  e.focus();
+  if (what !== 'paste') return document.execCommand(what);
+  // On plain http from another machine the browser only allows pasting with the keyboard.
+  if (!navigator.clipboard?.readText) return toast('El navegador solo permite pegar con Ctrl+V.');
+  e.trigger('menu', 'paste', { text: await navigator.clipboard.readText() });
+};
+const togglePref = (key: 'wrap' | 'lineNumbers' | 'whitespace' | 'minimap' | 'usages' | 'inlayHints') => ({ run: () => applyPrefs({ [key]: !prefs[key] }), checked: () => prefs[key] });
+const zoom = (by: number) => () => applyPrefs({ fontSize: by ? Math.min(32, Math.max(8, prefs.fontSize + by)) : 13 });
+
+register(
+  // File
+  { id: 'new-file', name: 'Nuevo archivo…', key: 'Ctrl+Alt+Insert', run: () => tree.newFile(dirname(activePath() ?? '')) },
+  { id: 'new-dir', name: 'Nueva carpeta…', run: () => tree.newDir(dirname(activePath() ?? '')) },
+  { id: 'open', name: 'Abrir o crear un proyecto…', run: () => chooseProject(project.root) },
+  { id: 'clone', name: 'Clonar un repositorio…', run: () => git.clone(dirname(project.root) || '/') },
+  { id: 'close-project', name: 'Cerrar proyecto', run: () => goTo('') },
+  { id: 'settings', name: 'Ajustes…', key: 'Ctrl+Alt+S', run: () => openSettings() },
+  { id: 'languages', name: 'Lenguajes y herramientas…', run: () => openSettings('Lenguajes') },
+  { id: 'save', name: 'Guardar todo', key: 'Ctrl+S', run: saveByUser },
+  { id: 'reload', name: 'Recargar todo del disco', key: 'Ctrl+Alt+Y', run: reloadAll },
+  { id: 'revert-file', name: 'Recargar este archivo del disco', run: async () => reload(activeDoc()!), when: editable },
+  { id: 'download', name: 'Descargar este archivo', run: download, when: hasDoc },
+  { id: 'history', name: 'Historial local…', run: () => git.localHistory(activePath()!), when: editable },
+  { id: 'rename-file', name: 'Cambiar nombre o mover el archivo…', run: () => tree.rename(activePath()!), when: editable },
+  { id: 'delete-file', name: 'Mover el archivo a la papelera…', run: () => tree.remove(activePath()!), when: editable },
+  // Edit
+  ed('undo', 'Deshacer', 'Ctrl+Z', 'undo'), ed('redo', 'Rehacer', 'Ctrl+Shift+Z', 'redo'),
+  { id: 'cut', name: 'Cortar', run: clip('cut'), when: editable },
+  { id: 'copy', name: 'Copiar', run: clip('copy'), when: hasDoc },
+  { id: 'paste', name: 'Pegar', run: clip('paste'), when: editable },
+  { id: 'copy-path', name: 'Copiar la ruta del archivo', key: 'Ctrl+Shift+C', run: () => copy(activeDoc()!.external ? activeDoc()!.path : absolute(activePath()!)), when: hasDoc },
+  { id: 'copy-reference', name: 'Copiar referencia (archivo:línea)', key: 'Ctrl+Alt+Shift+C', run: () => copy(`${activeDoc()!.path}:${activeEditor().getPosition()!.lineNumber}`), when: hasDoc },
+  ed('find', 'Buscar en el archivo', 'Ctrl+F', 'actions.find'), ed('replace', 'Reemplazar en el archivo', 'Ctrl+R', 'editor.action.startFindReplaceAction'),
+  ed('find-next', 'Siguiente resultado', 'F3', 'editor.action.nextMatchFindAction'), ed('find-previous', 'Resultado anterior', 'Shift+F3', 'editor.action.previousMatchFindAction'),
+  { id: 'find-files', name: 'Buscar en el proyecto…', key: 'Ctrl+Shift+F', run: findInFiles(false) },
+  { id: 'replace-files', name: 'Reemplazar en el proyecto…', key: 'Ctrl+Shift+R', run: findInFiles(true) },
+  ed('select-all', 'Seleccionar todo', 'Ctrl+A', 'editor.action.selectAll'), ed('expand', 'Ampliar la selección', 'Ctrl+W', 'editor.action.smartSelect.expand'), ed('shrink', 'Reducir la selección', 'Ctrl+Shift+W', 'editor.action.smartSelect.shrink'),
+  { id: 'column', name: 'Selección por columnas', key: 'Alt+Shift+Insert', run: () => { column = !column; tabs.codeEditors().forEach((e) => e.updateOptions({ columnSelection: column })); }, checked: () => column },
+  ed('next-occurrence', 'Añadir la siguiente aparición', 'Alt+J', 'editor.action.addSelectionToNextFindMatch'), ed('all-occurrences', 'Seleccionar todas las apariciones', 'Ctrl+Alt+Shift+J', 'editor.action.selectHighlights'),
+  ed('cursor-above', 'Añadir un cursor arriba', '', 'editor.action.insertCursorAbove'), ed('cursor-below', 'Añadir un cursor abajo', '', 'editor.action.insertCursorBelow'),
+  ed('duplicate', 'Duplicar la línea', 'Ctrl+D', 'editor.action.copyLinesDownAction'), ed('delete-line', 'Borrar la línea', 'Ctrl+Y', 'editor.action.deleteLines'), ed('join', 'Unir líneas', 'Ctrl+Shift+J', 'editor.action.joinLines'),
+  ed('new-line', 'Empezar una línea nueva', 'Shift+Enter', 'editor.action.insertLineAfter'), ed('sort', 'Ordenar las líneas', '', 'editor.action.sortLinesAscending'),
+  ed('upper', 'Pasar a mayúsculas', 'Ctrl+Shift+U', 'editor.action.transformToUppercase'), ed('lower', 'Pasar a minúsculas', '', 'editor.action.transformToLowercase'),
+  // View
+  ...Object.entries(sides).filter(([id]) => id !== 'search').map(([id, p]) => ({ id: `panel-${id}`, name: `Panel ${p.label}`, key: p.key, run: () => goSide(id), checked: () => layout.side === id })),
+  ...Object.entries(bottoms).filter(([id]) => id !== 'terminal').map(([id, p]) => ({ id: `panel-${id}`, name: `Panel ${p.label}`, key: p.key, run: () => showBottom(id, true), checked: () => layout.bottom === id })),
+  { id: 'panel-terminal', name: 'Panel Terminal', key: 'Alt+F12', run: toggleTerminal, checked: () => layout.bottom === 'terminal' },
+  { id: 'hide-panels', name: 'Ocultar o mostrar todos los paneles', key: 'Ctrl+Shift+F12', run: hidePanels },
+  { id: 'fullscreen', name: 'Pantalla completa', run: () => (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen()), checked: () => !!document.fullscreenElement },
+  { id: 'theme', name: 'Cambiar entre tema claro y oscuro', run: () => applyPrefs({ theme: theme() === 'dark' ? 'light' : 'dark' }) },
+  { id: 'zoom-in', name: 'Letra más grande', key: 'Alt+Shift+Period', run: zoom(1) }, { id: 'zoom-out', name: 'Letra más pequeña', key: 'Alt+Shift+Comma', run: zoom(-1) }, { id: 'zoom-reset', name: 'Letra de tamaño normal', run: zoom(0) },
+  { id: 'wrap', name: 'Ajustar las líneas largas', ...togglePref('wrap') }, { id: 'line-numbers', name: 'Números de línea', ...togglePref('lineNumbers') },
+  { id: 'whitespace', name: 'Espacios y tabuladores', ...togglePref('whitespace') }, { id: 'minimap', name: 'Minimapa', ...togglePref('minimap') },
+  { id: 'usage-counts', name: 'Usos encima de las funciones', ...togglePref('usages') }, { id: 'inlay', name: 'Tipos y parámetros en el código', ...togglePref('inlayHints') },
+  ed('doc', 'Documentación rápida', 'Ctrl+Q', 'editor.action.showHover'), ed('peek', 'Ver la definición aquí', 'Ctrl+Shift+I', 'editor.action.peekDefinition'), ed('params', 'Información de los parámetros', 'Ctrl+P', 'editor.action.triggerParameterHints'),
+  // Navigate
+  { id: 'everywhere', name: 'Buscar en todo…', run: () => palette('all') },
+  { id: 'go-symbol', name: 'Ir a una clase o símbolo…', key: 'Ctrl+N', run: () => palette('symbols') },
+  { id: 'go-file', name: 'Ir a un archivo…', key: 'Ctrl+Shift+N', run: () => palette('files') },
+  { id: 'recent', name: 'Archivos recientes…', key: 'Ctrl+E', run: () => palette('recent') },
+  { id: 'find-action', name: 'Buscar una acción…', key: 'Ctrl+Shift+A', run: () => palette('actions') },
+  { id: 'back', name: 'Atrás', key: 'Ctrl+Alt+ArrowLeft', run: tabs.back, when: tabs.canGoBack }, { id: 'forward', name: 'Adelante', key: 'Ctrl+Alt+ArrowRight', run: tabs.forward, when: tabs.canGoForward },
+  ed('definition', 'Ir a la definición o a los usos', 'Ctrl+B', 'editor.action.revealDefinition'), ed('implementation', 'Ir a la implementación', 'Ctrl+Alt+B', 'editor.action.goToImplementation'), ed('type', 'Ir al tipo', 'Ctrl+Shift+B', 'editor.action.goToTypeDefinition'),
+  { id: 'usages', name: 'Buscar usos', key: 'Alt+F7', run: showUsages, when: hasDoc },
+  { id: 'callers', name: 'Jerarquía: quién llama aquí', key: 'Ctrl+Alt+H', run: () => hierarchy('callers'), when: hasDoc }, { id: 'callees', name: 'Jerarquía: a quién llama', run: () => hierarchy('callees'), when: hasDoc },
+  { id: 'subtypes', name: 'Jerarquía: clases que heredan', key: 'Ctrl+H', run: () => hierarchy('subtypes'), when: hasDoc }, { id: 'supertypes', name: 'Jerarquía: de qué hereda', run: () => hierarchy('supertypes'), when: hasDoc },
+  ed('structure', 'Estructura del archivo', 'Ctrl+F12', 'editor.action.quickOutline'), ed('line', 'Ir a la línea…', 'Ctrl+G', 'editor.action.gotoLine'),
+  ed('next-problem', 'Siguiente problema', 'F2', 'editor.action.marker.nextInFiles'), ed('previous-problem', 'Problema anterior', 'Shift+F2', 'editor.action.marker.prevInFiles'),
+  ed('bracket', 'Ir a la llave que corresponde', 'Ctrl+Shift+M', 'editor.action.jumpToBracket'),
+  { id: 'reveal', name: 'Mostrar el archivo en el proyecto', key: 'Alt+F1', run: () => { showSide('project'); return tree.revealActive(); }, when: editable },
+  // Code
+  ed('generate', 'Generar…', 'Alt+Insert', 'editor.action.sourceAction', action('source')), ed('complete', 'Completar', 'Ctrl+Space', 'editor.action.triggerSuggest'), ed('fix', 'Mostrar acciones y arreglos', 'Alt+Enter', 'editor.action.quickFix'),
+  ed('comment', 'Comentar la línea', 'Ctrl+Slash', 'editor.action.commentLine'), ed('comment-block', 'Comentar el bloque', 'Ctrl+Shift+Slash', 'editor.action.blockComment'),
+  ed('format', 'Dar formato al archivo', 'Ctrl+Alt+L', 'editor.action.formatDocument'), ed('format-selection', 'Dar formato a la selección', '', 'editor.action.formatSelection'),
+  ed('imports', 'Organizar las importaciones', 'Ctrl+Alt+O', 'editor.action.organizeImports'), ed('indent', 'Corregir la sangría', 'Ctrl+Alt+I', 'editor.action.reindentselectedlines'),
+  ed('line-up', 'Mover la línea arriba', 'Alt+Shift+ArrowUp', 'editor.action.moveLinesUpAction'), ed('line-down', 'Mover la línea abajo', 'Alt+Shift+ArrowDown', 'editor.action.moveLinesDownAction'),
+  ed('fold', 'Plegar', 'Ctrl+NumSubtract', 'editor.fold'), ed('unfold', 'Desplegar', 'Ctrl+NumAdd', 'editor.unfold'), ed('fold-all', 'Plegar todo', 'Ctrl+Shift+NumSubtract', 'editor.foldAll'), ed('unfold-all', 'Desplegar todo', 'Ctrl+Shift+NumAdd', 'editor.unfoldAll'),
+  // Refactor
+  ed('refactor', 'Refactorizar esto…', 'Ctrl+Alt+Shift+T', 'editor.action.refactor', action('refactor')), ed('rename', 'Cambiar nombre…', 'Shift+F6', 'editor.action.rename'),
+  ed('extract', 'Extraer variable, método o constante…', 'Ctrl+Alt+M', 'editor.action.refactor', action('refactor.extract')), ed('inline', 'Integrar en su sitio (inline)…', 'Ctrl+Alt+N', 'editor.action.refactor', action('refactor.inline')),
+  ed('rewrite', 'Reescribir…', '', 'editor.action.refactor', action('refactor.rewrite')),
+  // Run
+  { id: 'run', name: 'Ejecutar', key: 'Shift+F10', run, when: canRun }, { id: 'debug', name: 'Depurar', key: 'Shift+F9', run: debug, when: canRun },
+  { id: 'run-file', name: 'Ejecutar el archivo actual', key: 'Ctrl+Shift+F10', run: () => runFile(activePath()!), when: editable }, { id: 'debug-file', name: 'Depurar el archivo actual', key: 'Ctrl+Shift+F9', run: () => dbg.debugFile(activePath()!), when: editable },
+  { id: 'run-args', name: 'Ejecutar con argumentos…', run: runWithArguments, when: editable }, { id: 'run-edit', name: 'Editar configuraciones…', run: editRuns },
+  { id: 'attach', name: 'Conectar el depurador a un programa…', run: attachDialog },
+  { id: 'stop', name: 'Detener', key: 'Ctrl+F2', run: () => (dbg.active() ? dbg.stop() : stopCommand()), when: () => dbg.active() || isRunning() },
+  { id: 'debug-restart', name: 'Volver a empezar la depuración', run: dbg.restartDebug, when: dbg.active },
+  { id: 'resume', name: 'Continuar', key: 'F9', run: dbg.resume, when: paused }, { id: 'pause', name: 'Pausar', run: dbg.pause, when: () => dbg.active() && !paused() },
+  { id: 'step-over', name: 'Siguiente línea', key: 'F8', run: dbg.stepOver, when: paused }, { id: 'step-into', name: 'Entrar en la función', key: 'F7', run: dbg.stepInto, when: paused },
+  { id: 'step-out', name: 'Salir de la función', key: 'Shift+F8', run: dbg.stepOut, when: paused }, { id: 'run-to-cursor', name: 'Ejecutar hasta el cursor', key: 'Alt+F9', run: dbg.runToCursor, when: paused },
+  { id: 'show-current', name: 'Mostrar dónde está parado', key: 'Alt+F10', run: dbg.showCurrent, when: paused },
+  { id: 'evaluate', name: 'Evaluar expresión…', key: 'Alt+F8', run: evaluateDialog, when: paused }, { id: 'watch', name: 'Observar una expresión…', run: watchSelection },
+  { id: 'console', name: 'Consola de depuración', run: () => { showBottom('debug'); focusConsole(); } },
+  { id: 'breakpoint', name: 'Poner o quitar un punto de interrupción', key: 'Ctrl+F8', run: bp.toggleHere, when: hasDoc }, { id: 'breakpoints', name: 'Ver los puntos de interrupción…', key: 'Ctrl+Shift+F8', run: breakpointsDialog },
+  { id: 'mute', name: 'Silenciar los puntos de interrupción', run: bp.toggleMuted, checked: () => bp.muted },
+  // Git
+  { id: 'commit', name: 'Commit…', key: 'Ctrl+K', run: () => showSide('commit'), when: git.inRepo }, { id: 'push', name: 'Push', key: 'Ctrl+Shift+K', run: git.push, when: git.inRepo },
+  { id: 'pull', name: 'Pull', key: 'Ctrl+T', run: git.pull, when: git.inRepo }, { id: 'fetch', name: 'Fetch', run: git.fetchAll, when: git.inRepo },
+  { id: 'log', name: 'Ver el historial', run: () => git.showLog(), when: git.inRepo }, { id: 'file-log', name: 'Historial de este archivo', run: () => git.showLog(activePath()!), when: () => git.inRepo() && editable() },
+  { id: 'blame', name: 'Autor de cada línea (blame)', run: git.blame, when: () => git.inRepo() && editable(), checked: () => git.isBlamed() },
+  { id: 'diff', name: 'Ver los cambios de este archivo', key: 'Ctrl+Alt+D', run: () => tabs.openDiff(activePath()!), when: () => git.inRepo() && editable() }, { id: 'diff-branch', name: 'Comparar con otra rama…', run: () => git.compareWithBranch(activePath()!), when: () => git.inRepo() && editable() },
+  { id: 'branch-new', name: 'Nueva rama…', key: 'Ctrl+Alt+Shift+N', run: () => git.newBranch(), when: git.inRepo }, { id: 'branch-switch', name: 'Cambiar de rama…', run: () => branchButton.click(), when: git.inRepo },
+  { id: 'branch-rename', name: 'Cambiar el nombre de la rama…', run: git.renameBranch, when: git.inRepo }, { id: 'branch-delete', name: 'Borrar una rama…', run: git.deleteBranch, when: git.inRepo },
+  { id: 'merge', name: 'Fusionar (merge)…', run: git.merge, when: git.inRepo }, { id: 'rebase', name: 'Rebase…', run: git.rebase, when: git.inRepo },
+  { id: 'op-continue', name: 'Continuar la operación a medias', run: git.operation('--continue'), when: git.inRepo }, { id: 'op-abort', name: 'Cancelar la operación a medias', run: git.operation('--abort'), when: git.inRepo },
+  { id: 'stash', name: 'Guardar cambios aparte (stash)…', run: git.stash, when: git.inRepo }, { id: 'unstash', name: 'Recuperar cambios guardados…', run: git.unstash, when: git.inRepo },
+  { id: 'tag', name: 'Nueva etiqueta…', run: () => git.tag(), when: git.inRepo }, { id: 'remote', name: 'Repositorio remoto…', run: git.remotes, when: git.inRepo },
+  { id: 'git-init', name: 'Crear un repositorio Git', run: async () => { await api.gitDo('init'); await refreshGit(); }, when: () => !git.inRepo() },
+  // Window
+  { id: 'terminal', name: 'Nuevo terminal', run: () => openTerminal('') }, { id: 'terminal-here', name: 'Terminal en la carpeta del archivo', run: () => openTerminal(dirname(activePath()!)), when: editable },
+  { id: 'split-right', name: 'Dividir a la derecha', run: () => tabs.split('row'), when: hasDoc }, { id: 'split-down', name: 'Dividir abajo', run: () => tabs.split('column'), when: hasDoc },
+  { id: 'unsplit', name: 'Quitar la división', run: tabs.unsplit, when: tabs.isSplit }, { id: 'other-pane', name: 'Pasar al otro lado de la división', run: tabs.otherPane, when: tabs.isSplit },
+  { id: 'next-tab', name: 'Pestaña siguiente', key: 'Alt+ArrowRight', run: () => tabs.cycle(1) }, { id: 'previous-tab', name: 'Pestaña anterior', key: 'Alt+ArrowLeft', run: () => tabs.cycle(-1) },
+  { id: 'close', name: 'Cerrar la pestaña', key: 'Ctrl+F4', run: tabs.closeActive, when: hasDoc }, { id: 'close-others', name: 'Cerrar las demás pestañas', run: tabs.closeOthers }, { id: 'close-all', name: 'Cerrar todas las pestañas', run: tabs.closeAll },
+  { id: 'restart-lsp', name: 'Reiniciar los servidores de lenguaje', run: restart },
+  // Help
+  { id: 'keys', name: 'Atajos de teclado', run: showKeys }, { id: 'about', name: 'Acerca de AI IDE', run: about },
+);
+let column = false;
+
+const recentProjects = async (): Promise<(MenuItem | null)[]> => {
+  const { recent } = await api.info();
+  const list = recent.filter((p) => p !== project.root).map((p) => ({ label: p, run: () => goTo(p) }));
+  return list.length ? list : [{ label: 'No hay otros proyectos', disabled: true }];
+};
+const sub = (label: string, ids: string): MenuItem => ({ label, sub: () => items(ids) });
+
+const bar = menuBar([
+  ['Archivo', () => [...items('new-file new-dir - open'), { label: 'Proyectos recientes', sub: recentProjects }, ...items('clone close-project - settings languages - save reload revert-file history - rename-file delete-file download')]],
+  ['Editar', () => [...items('undo redo - cut copy paste copy-path copy-reference - find replace find-next find-previous find-files replace-files -'),
+    sub('Selección y cursores', 'select-all expand shrink column - next-occurrence all-occurrences cursor-above cursor-below'), sub('Líneas y texto', 'duplicate delete-line join new-line sort - upper lower')]],
+  ['Ver', () => [sub('Paneles', 'panel-project panel-commit panel-usages panel-debug panel-todo panel-git panel-problems panel-terminal - hide-panels'), sub('Apariencia', 'theme fullscreen - zoom-in zoom-out zoom-reset'),
+    sub('Editor', 'line-numbers wrap whitespace minimap usage-counts inlay'), null, ...items('doc peek params - recent')]],
+  ['Navegar', () => items('back forward - everywhere go-symbol go-file line structure - definition implementation type usages - callers callees subtypes supertypes - next-problem previous-problem bracket reveal')],
+  ['Código', () => [...items('generate complete fix - comment comment-block - format format-selection imports indent - line-up line-down'), sub('Plegar', 'fold unfold fold-all unfold-all')]],
+  ['Refactorizar', () => items('refactor - rename extract inline rewrite - rename-file delete-file')],
+  ['Ejecutar', () => [...items('run debug run-file debug-file run-args run-edit attach - stop debug-restart - resume pause step-over step-into step-out run-to-cursor show-current - evaluate watch console - breakpoint breakpoints mute')]],
+  ['Git', () => (git.inRepo()
+    ? [...items('commit push pull fetch - log'), sub('Este archivo', 'diff diff-branch file-log blame'), sub('Ramas', 'branch-switch branch-new branch-rename branch-delete - merge rebase - op-continue op-abort'), ...items('stash unstash tag remote - clone')]
+    : items('git-init clone'))],
+  ['Ventana', () => items('terminal terminal-here - split-right split-down unsplit other-pane - next-tab previous-tab - close close-others close-all - restart-lsp')],
+  ['Ayuda', () => items('find-action keys - about')],
+]);
+
+async function reloadAll() {
+  await saveAll();
+  await Promise.all([tree.refreshDirs(tree.visibleDirs()), checkDisk(new Set(tabs.openPaths().map(dirname))), refreshGit()]);
+}
+function download() {
+  const d = activeDoc()!;
+  const a = h('a', { href: URL.createObjectURL(new Blob([d.model.getValue()])), download: d.name });
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+async function showKeys() {
+  await dialog({ title: 'Atajos de teclado', ok: 'Cerrar', cancel: '', wide: true, body: [
+    h('p', { class: 'muted' }, 'Se pueden cambiar en Ajustes, Atajos. Mayús dos veces seguidas busca en todo.'),
+    h('dl', { class: 'keys' }, ...keymapText().flatMap(([name, key]) => [h('dt', {}, name), h('dd', {}, h('kbd', {}, key))])),
+  ] });
+}
+async function about() {
+  const i = await api.info();
+  await dialog({ title: 'AI IDE', ok: 'Cerrar', cancel: '', body: [h('p', {}, `Versión ${i.version}`), h('p', { class: 'muted' }, `Servidor en ${i.os} ${i.arch}`)] });
+}
+async function attachDialog() {
+  const kind = h('select', {}, h('option', { value: 'python' }, 'Python (debugpy)'), h('option', { value: 'node' }, 'Node.js (--inspect)'), h('option', { value: 'java' }, 'Java (JDWP)'));
+  const host = h('input', { value: '127.0.0.1' });
+  const port = h('input', { type: 'number', value: '5678' });
+  kind.addEventListener('change', () => { port.value = { python: '5678', node: '9229', java: '5005' }[kind.value]!; });
+  await dialog({ title: 'Conectar el depurador', ok: 'Conectar', body: [h('label', {}, 'Tipo de programa', kind), h('label', {}, 'Equipo', host), h('label', {}, 'Puerto', port)],
+    submit: () => dbg.attach(kind.value as 'python', host.value.trim(), Number(port.value)) });
+}
+
+beforeSave.push(async (d) => {
+  if (prefs.trimOnSave && d.path.slice(-3) !== '.md') {
+    const edits = d.model.getLinesContent().flatMap((l, i) => { const t = l.trimEnd().length; return t < l.length ? [{ range: new monaco.Range(i + 1, t + 1, i + 1, l.length + 1), text: '' }] : []; });
+    d.model.pushEditOperations([], edits, () => null);
+  }
+  if (prefs.formatOnSave && d === activeDoc()) await activeEditor().getAction('editor.action.formatDocument')?.run();
+});
+
+hooks.install = async (tool) => {
+  const code = await adopt(await api.installTool(tool));
+  if (code !== 0) return toast('La instalación no ha terminado bien. Mira el terminal.', 'error');
+  // Monaco's own support for these languages can only be replaced on a fresh page. Terminals survive.
+  if (tool === 'typescript') { await saveAll(); location.reload(); return; }
+  toast('Herramienta instalada.');
+  restart();
+};
+usagesHooks.show = () => showBottom('usages');
+git.gitHooks.showLog = () => { layout.bottom = 'git'; arrange(); remember(); };
+dbg.onStart.push(() => showBottom('debug'));
+let wasPaused = false;
+dbg.onState.push(() => {
+  // Show the variables when the program stops, but do not cover its terminal on every step.
+  if (dbg.paused() && !wasPaused) showBottom('debug');
+  wasPaused = dbg.paused();
+});
+tabs.tabMenu.push((doc) => (doc.external ? [] : [
+  null, { label: 'Mostrar en el proyecto', run: () => { showSide('project'); return tree.revealActive(); } }, ...fileExtras(doc.path)]));
+const fileExtras = (path: string): (MenuItem | null)[] => [
+  ...(git.inRepo() ? [{ label: 'Historial en Git', run: () => git.showLog(path) }, { label: 'Comparar con otra rama…', run: () => git.compareWithBranch(path) }] : []),
+  { label: 'Historial local…', run: () => git.localHistory(path) },
+];
+
+// The menu of the editor itself.
+tabs.extendEditors((editor) => {
+  const own = (id: string, group: string, order: number) => {
+    const c = commands().find((x) => x.id === id)!;
+    editor.addAction({ id: `ide.${id}`, label: c.name, contextMenuGroupId: group, contextMenuOrder: order, run: () => attempt(c.run) });
+  };
+  own('usages', 'navigation', 1.6);
+  own('callers', 'navigation', 1.7);
+  own('run-file', '2_run', 1);
+  own('debug-file', '2_run', 2);
+  own('evaluate', '2_run', 3);
+  own('watch', '2_run', 4);
+  own('blame', '3_git', 1);
+  own('file-log', '3_git', 2);
+});
+
+let lastShift = 0;
+window.addEventListener('keyup', (e) => {
+  if (e.key !== 'Shift') { lastShift = 0; return; }
+  if (e.timeStamp - lastShift < 350 && project.root) { lastShift = 0; palette('all'); } else lastShift = e.timeStamp;
+}, true);
+window.addEventListener('keydown', (e) => { if (e.key !== 'Shift') lastShift = 0; }, true);
+window.addEventListener('pointerdown', () => { lastShift = 0; }, true);
+
+// ---------- Status bar ----------
+
+const where = h('span', { class: 'path' });
+const cursor = h('button', { title: 'Ir a la línea', onclick: () => { activeEditor().focus(); execute('line'); } });
+const eol = h('button', { title: 'Fin de línea', onclick: () => menuUnder(eol, [
+  { label: 'LF (Linux y macOS)', run: () => activeDoc()?.model.pushEOL(monaco.editor.EndOfLineSequence.LF) },
+  { label: 'CRLF (Windows)', run: () => activeDoc()?.model.pushEOL(monaco.editor.EndOfLineSequence.CRLF) },
+]) });
+const indent = h('button', { title: 'Sangría de este archivo', onclick: () => menuUnder(indent, [
+  ...[2, 4, 8].map((n) => ({ label: `${n} espacios`, run: () => { activeDoc()?.model.updateOptions({ tabSize: n, insertSpaces: true }); drawStatus(); } })),
+  { label: 'Tabuladores', run: () => { activeDoc()?.model.updateOptions({ insertSpaces: false }); drawStatus(); } },
+]) });
+const language = h('button', { title: 'Lenguaje de este archivo', onclick: () => attempt(async () => {
+  const all = monaco.languages.getLanguages().map((l) => ({ id: l.id, name: l.aliases?.[0] ?? l.id })).sort((a, b) => a.name.localeCompare(b.name));
+  const name = await git.choose('Lenguaje de este archivo', 'Lenguaje', all.map((l) => l.name), 'Usar');
+  const d = activeDoc();
+  if (name && d) { monaco.editor.setModelLanguage(d.model, all.find((l) => l.name === name)!.id); drawStatus(); }
+}) });
+const server = h('button', { onclick: () => attempt(serverInfo) });
+const offline = h('span', { class: 'offline', hidden: true }, 'Sin conexión, reintentando…');
+const statusBar = h('footer', { class: 'status' }, where, offline, h('span', { class: 'spacer' }), server, cursor, eol, indent, language);
+
+function drawStatus() {
+  const d = activeDoc();
+  const p = activeEditor().getPosition();
+  where.textContent = d ? (d.external ? d.path : `${project.name}/${d.path}`) : project.root;
+  const id = d?.model.getLanguageId() ?? '';
+  language.textContent = d ? monaco.languages.getLanguages().find((l) => l.id === id)?.aliases?.[0] ?? id : '';
+  cursor.hidden = !d || !p;
+  cursor.textContent = p ? `${p.lineNumber}:${p.column}` : '';
+  eol.hidden = indent.hidden = language.hidden = !d;
+  eol.textContent = d?.model.getEOL() === '\r\n' ? 'CRLF' : 'LF';
+  const o = d?.model.getOptions();
+  indent.textContent = o ? (o.insertSpaces ? `${o.tabSize} espacios` : 'Tabuladores') : '';
+  const s = states.get(id);
+  server.hidden = !d || !s;
+  server.textContent = s?.text ?? '';
+  server.classList.toggle('offer', !!s?.tool);
+  server.title = s?.hint ?? 'Servidor de lenguaje';
+}
+function serverInfo() {
+  const s = states.get(activeDoc()?.model.getLanguageId() ?? '');
+  if (s?.tool) return hooks.install(s.tool);
+  if (!s?.hint) return toast('El servidor de lenguaje está en marcha.');
+  if (s.text.endsWith('detenido')) return restart();
+  toast(`Para tener autocompletado y navegación, instálalo en la máquina donde se ejecuta el IDE: ${s.hint}. Después usa «Reiniciar los servidores de lenguaje».`);
+}
+tabs.onActive.push(drawStatus);
+tabs.onCursor.push(drawStatus);
+onStatus.push(drawStatus);
+
+// ---------- Changes on disk ----------
+
+let watcher: WebSocket | null = null;
+let watchedNow = '';
+
+function watch() {
+  const dirs = [...new Set(['', '.git', '.git/refs/heads', ...tree.visibleDirs(), ...allDocs().filter((d) => !d.external).map((d) => dirname(d.path))])].sort();
+  const text = JSON.stringify(dirs);
+  if (watcher?.readyState === WebSocket.OPEN && text !== watchedNow) watcher.send((watchedNow = text));
+}
+
+function connectWatcher() {
+  watcher = api.socket('/ws/watch', { root: project.root });
+  watcher.onopen = () => {
+    const back = !offline.hidden;
+    offline.hidden = true;
+    watchedNow = '';
+    watch();
+    if (back) attempt(reloadAll);
+  };
+  watcher.onmessage = (e) => {
+    const changed = new Set<string>(JSON.parse(e.data).changed);
+    refreshGitSoon();
+    const dirs = [...changed].filter((d) => !d.startsWith('.git/') && d !== '.git');
+    if (dirs.length) attempt(() => Promise.all([tree.refreshDirs(dirs), checkDisk(changed)]));
+  };
+  watcher.onclose = () => {
+    offline.hidden = false;
+    setTimeout(connectWatcher, 2000);
+  };
+}
+const refreshGitSoon = debounce(300, () => { refreshGit().catch(() => {}); });
+
+// ---------- Start ----------
+
+async function openProject(root: string) {
+  Object.assign(project, await api.open(root));
+  document.title = projectTitle();
+  bp.restoreBreakpoints();
+  const search = h('button', { class: 'search-everywhere', onclick: () => palette('all') }, icon('search'), 'Buscar en todo', h('kbd', {}, 'Mayús Mayús'));
+  const projectButton = h('button', { class: 'picker project-name', title: project.root, onclick: () => attempt(async () => {
+    menuUnder(projectButton, [item('open'), item('close-project'), null, ...(await recentProjects())]);
+  }) }, h('span', { class: 'name' }, project.name), icon('down'));
+  buildTools([['resume', 'resume'], ['pause', 'pause'], ['stop', 'stop'], ['debug-restart', 'restart'], ['step-over', 'over'], ['step-into', 'into'], ['step-out', 'out'], ['run-to-cursor', 'cursor'], ['evaluate', 'evaluate'], ['breakpoints', 'points'], ['mute', 'mute']]);
+  app.replaceChildren(h('div', { class: 'ide' },
+    h('div', { class: 'menu-row' }, bar),
+    h('header', { class: 'top' }, projectButton, branchButton, h('span', { class: 'spacer' }), search, h('span', { class: 'spacer' }), runBar, iconButton('settings', 'Ajustes', () => execute('settings'))),
+    h('div', { class: 'body' }, strip, side, sideBar, h('div', { class: 'center' }, tabs.editorArea, bottomBar, bottom)),
+    statusBar));
+  tabs.setEmpty(h('dl', {}, ...[
+    ['Buscar en todo', 'Mayús Mayús'], ...['recent', 'find-files', 'panel-terminal', 'run', 'debug'].map((id) => { const c = commands().find((x) => x.id === id)!; return [c.name.replace('…', ''), showKey(keyOf(c))]; }),
+  ].flatMap(([name, key]) => [h('dt', {}, name), h('dd', {}, h('kbd', {}, key))])));
+  setShowTerminals(() => showBottom('terminal'));
+  tree.setupTree({ watched: watch, runFile, debugFile: dbg.debugFile, openTerminal, extra: (p) => [null, ...fileExtras(p)] });
+  arrange();
+  drawStatus();
+  window.addEventListener('keydown', handleKey, true);
+  window.addEventListener('blur', () => { saveAll().catch(() => {}); });
+  window.addEventListener('beforeunload', (e) => { if (allDocs().some((d) => d.dirty)) e.preventDefault(); });
+  tabs.onActive.push(watch);
+  onDocSaved.push(refreshGitSoon);
+  connectWatcher();
+  await Promise.all([tree.loadTree(), refreshGit(), loadRun(project.root), tabs.restoreTabs(), restoreTerminals()]);
+  if (layout.bottom) await bottoms[layout.bottom]?.open?.();
+}
+
+applyPrefs();
+const wanted = decodeURI(location.hash.slice(1));
+window.addEventListener('hashchange', () => location.reload());
+try {
+  if (wanted) await openProject(wanted);
+  else app.replaceChildren(welcome(await api.info()));
+} catch (e) {
+  toast((e as Error).message, 'error');
+  if (!project.root) app.replaceChildren(welcome(await api.info()));
+}

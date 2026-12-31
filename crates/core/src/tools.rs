@@ -75,6 +75,13 @@ pub fn java_for_ide() -> Option<PathBuf> {
     [which("java"), Some(own).filter(|p| p.is_file())].into_iter().flatten().find(|p| java_version(p).is_some_and(|v| v >= 25))
 }
 
+/// Home of a JDK, the user's or the installed one, of at least this version.
+pub fn jdk(at_least: u32) -> Option<PathBuf> {
+    let own = java_home().join("bin").join(if cfg!(windows) { "javac.exe" } else { "javac" });
+    let javac = [which("javac"), Some(own).filter(|p| p.is_file())].into_iter().flatten().find(|p| java_version(p).is_some_and(|v| v >= at_least))?;
+    Some(javac.canonicalize().ok()?.parent()?.parent()?.to_path_buf())
+}
+
 /// Major version, from the `release` file that every JDK has at its top.
 fn java_version(java: &Path) -> Option<u32> {
     let home = java.canonicalize().ok()?.parent()?.parent()?.to_path_buf();
@@ -226,7 +233,7 @@ fn npm(prefix: &str, packages: &[&str]) -> Result<()> {
 }
 
 /// curl comes with macOS, Windows 10 and nearly every Linux, and knows the system's proxies.
-fn curl(url: &str, to: &Path) -> Result<()> {
+pub(crate) fn curl(url: &str, to: &Path) -> Result<()> {
     println!("  {url}");
     run("curl", &["-fL", "--proto", "=https", "--retry", "2", "--progress-bar", "-o", &to.to_string_lossy(), url], &[])
 }

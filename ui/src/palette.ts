@@ -1,10 +1,11 @@
 import { api, basename, dirname } from './api';
 import { attempt, fileIcon, h, icon } from './dom';
 import { available, Command, commands, keyOf, showKey } from './commands';
-import { openFile, recentPaths } from './tabs';
+import { uriOf } from './docs';
+import { openBeside, openFile, recentPaths } from './tabs';
 import { symbols } from './usages';
 
-type Item = { score: number; el: () => HTMLElement; run: () => unknown };
+type Item = { score: number; el: () => HTMLElement; run: () => unknown; /** Set for files, which can also open in the other half. */ path?: string };
 
 /** Scores a subsequence match; higher is better, null is no match. */
 export function fuzzy(query: string, text: string): number | null {
@@ -27,7 +28,7 @@ export function fuzzy(query: string, text: string): number | null {
 
 let open = false;
 
-export function palette(mode: 'all' | 'actions' | 'recent' | 'files' | 'symbols') {
+export function palette(mode: 'all' | 'actions' | 'recent' | 'files' | 'symbols', beside?: 'row' | 'column') {
   if (open) return;
   open = true;
   // Decided now: opening this box takes the focus from the editor.
@@ -36,14 +37,14 @@ export function palette(mode: 'all' | 'actions' | 'recent' | 'files' | 'symbols'
   let items: Item[] = [];
   let at = 0;
   const input = h('input', {
-    placeholder: { all: 'Buscar archivos y acciones', actions: 'Buscar acciones', recent: 'Archivos recientes', files: 'Ir a un archivo', symbols: 'Ir a una clase, función o símbolo' }[mode],
+    placeholder: { all: 'Buscar archivos y acciones', actions: 'Buscar acciones', recent: 'Archivos recientes', files: beside === 'column' ? 'Abrir un archivo abajo' : beside ? 'Abrir un archivo a la derecha' : 'Ir a un archivo', symbols: 'Ir a una clase, función o símbolo' }[mode],
     'aria-label': 'Buscar', spellcheck: 'false', autocomplete: 'off',
   });
   const list = h('div', { class: 'palette-list', role: 'listbox' });
   const el = h('dialog', { class: 'palette', onclose: () => { open = false; el.remove(); } }, input, list);
 
   const fileItem = (path: string, score: number): Item => ({
-    score, run: () => openFile(path),
+    score, path, run: () => (beside ? openBeside(uriOf(path), beside) : openFile(path)),
     el: () => h('div', {}, fileIcon(path), h('span', { class: 'name' }, basename(path)), h('span', { class: 'dir' }, dirname(path))),
   });
   const actionItem = (a: Command, score: number): Item => ({
@@ -54,11 +55,11 @@ export function palette(mode: 'all' | 'actions' | 'recent' | 'files' | 'symbols'
     [...list.children].forEach((c, i) => c.setAttribute('aria-selected', String(i === at)));
     list.children[at]?.scrollIntoView({ block: 'nearest' });
   };
-  const choose = (i: number) => {
+  const choose = (i: number, side = false) => {
     const item = items[i];
     if (!item) return;
     el.close();
-    attempt(item.run);
+    attempt(side && item.path ? () => openBeside(uriOf(item.path!), 'row') : item.run);
   };
   /** Classes and functions arrive later, from the language server. */
   let asked = 0;
@@ -96,7 +97,7 @@ export function palette(mode: 'all' | 'actions' | 'recent' | 'files' | 'symbols'
           const s = fuzzy(q, p);
           if (s !== null) {
             const item = fileItem(p, s);
-            if (line) item.run = () => openFile(p, { startLineNumber: +line, startColumn: 1, endLineNumber: +line, endColumn: 1 });
+            if (line && !beside) item.run = () => openFile(p, { startLineNumber: +line, startColumn: 1, endLineNumber: +line, endColumn: 1 });
             items.push(item);
           }
         }
@@ -119,7 +120,7 @@ export function palette(mode: 'all' | 'actions' | 'recent' | 'files' | 'symbols'
     e.stopPropagation();
     if (e.key === 'ArrowDown') at = Math.min(at + 1, items.length - 1);
     else if (e.key === 'ArrowUp') at = Math.max(at - 1, 0);
-    else if (e.key === 'Enter') choose(at);
+    else if (e.key === 'Enter') choose(at, e.shiftKey);
     else return;
     e.preventDefault();
     highlight();

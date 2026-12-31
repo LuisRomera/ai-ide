@@ -1,13 +1,15 @@
 import * as monaco from 'monaco-editor';
 import { api, basename, project } from './api';
 import { closeDoc, Doc, getDoc, loadDoc, normal, onDocChange, reload, save, uriOf, isReadOnly } from './docs';
-import { attempt, confirm, copy, fileIcon, h, iconButton, menu, MenuItem, toast } from './dom';
+import { attempt, confirm, copy, fileIcon, h, icon, iconButton, menu, MenuItem, toast } from './dom';
 import { attach } from './lsp';
 import { editorOptions, onPrefs } from './prefs';
 
 type Editor = monaco.editor.IStandaloneCodeEditor;
 interface Diff { original: monaco.editor.ITextModel; modified: monaco.editor.ITextModel; own: monaco.editor.ITextModel[] }
-interface Tab { id: string; title: string; doc?: Doc; diff?: Diff; el: HTMLElement; view?: monaco.editor.ICodeEditorViewState | null }
+/** Something that is not text, in a tab of its own. */
+export interface Page { el: HTMLElement; close?: () => void }
+interface Tab { id: string; title: string; doc?: Doc; diff?: Diff; page?: Page; sign?: string; el: HTMLElement; view?: monaco.editor.ICodeEditorViewState | null }
 
 export const onActive: (() => void)[] = [];
 export const onCursor: (() => void)[] = [];
@@ -31,7 +33,8 @@ class Pane {
   readonly empty = h('div', { class: 'empty' });
   readonly host = h('div', { class: 'editor-host', hidden: true });
   readonly diffHost = h('div', { class: 'editor-host', hidden: true });
-  readonly el = h('div', { class: 'pane' }, this.strip, this.banner, h('div', { class: 'editor-stack' }, this.empty, this.host, this.diffHost));
+  readonly pages = h('div', { class: 'editor-host', hidden: true });
+  readonly el = h('div', { class: 'pane' }, this.strip, this.banner, h('div', { class: 'editor-stack' }, this.empty, this.host, this.diffHost, this.pages));
   readonly editor: Editor;
   diffEditor: monaco.editor.IStandaloneDiffEditor | null = null;
 
@@ -49,8 +52,8 @@ class Pane {
     extensions.forEach((f) => f(this.editor));
   }
 
-  add(id: string, title: string, doc?: Doc, diff?: Diff): Tab {
-    const tab: Tab = { id, title, doc, diff, el: h('div', {
+  add(id: string, title: string, doc?: Doc, diff?: Diff, page?: Page, sign?: string): Tab {
+    const tab: Tab = { id, title, doc, diff, page, sign, el: h('div', {
       class: `tab${doc?.dirty ? ' dirty' : ''}`, role: 'tab', tabindex: '0', title: doc?.path ?? title,
       onclick: () => this.activate(tab),
       onkeydown: (e: KeyboardEvent) => { if (e.key === 'Enter') this.activate(tab); },
@@ -63,21 +66,20 @@ class Pane {
           { label: 'Cerrar las demás', run: () => this.closeMany((t) => t !== tab) },
           { label: 'Cerrar las de la derecha', run: () => this.closeMany((t) => this.tabs.indexOf(t) > this.tabs.indexOf(tab)) },
           { label: 'Cerrar todas', run: () => this.closeMany(() => true) },
-          null,
-          { label: 'Dividir a la derecha', run: () => split('row') },
-          { label: 'Dividir abajo', run: () => split('column') },
+          ...(page ? [] : [null, { label: 'Dividir a la derecha', run: () => split('row') }, { label: 'Dividir abajo', run: () => split('column') }]),
           ...(doc ? [null, { label: 'Copiar ruta', run: () => copy(doc.path) }, ...tabMenu.flatMap((f) => f(doc))] : []),
         ]);
       },
-    }, fileIcon(title), h('span', { class: 'name' }, title),
+    }, sign ? icon(sign) : fileIcon(title), h('span', { class: 'name' }, title),
       iconButton('close', `Cerrar ${title}`, (e) => { e.stopPropagation(); this.close(tab); })) };
     this.tabs.push(tab);
+    if (page) this.pages.append(page.el);
     this.strip.append(tab.el);
     return tab;
   }
 
   activate(tab: Tab) {
-    if (this.current && !this.current.diff) this.current.view = this.editor.saveViewState();
+    if (this.current && !this.current.diff && !this.current.page) this.current.view = this.editor.saveViewState();
     this.current = tab;
     for (const t of this.tabs) {
       t.el.classList.toggle('active', t === tab);
@@ -85,8 +87,11 @@ class Pane {
     }
     tab.el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     this.empty.hidden = true;
-    this.host.hidden = !!tab.diff;
+    this.host.hidden = !!tab.diff || !!tab.page;
     this.diffHost.hidden = !tab.diff;
+    this.pages.hidden = !tab.page;
+    for (const t of this.tabs) if (t.page) t.page.el.hidden = t !== tab;
+    if (tab.page) this.editor.setModel(null);
     if (tab.diff) {
       this.diffEditor ??= monaco.editor.createDiffEditor(this.diffHost, {
         automaticLayout: true, originalEditable: false, scrollBeyondLastLine: false, ...editorOptions(), codeLens: false,
@@ -102,7 +107,7 @@ class Pane {
       void attach(tab.doc);
     }
     focusPane(this, true);
-    if (!tab.diff) this.editor.focus();
+    if (!tab.diff && !tab.page) this.editor.focus();
     this.showBanner();
     remember();
   }
@@ -112,13 +117,14 @@ class Pane {
     if (at < 0) return;
     this.tabs.splice(at, 1);
     tab.el.remove();
+    if (tab.page?.el.parentElement === this.pages) { tab.page.el.remove(); tab.page.close?.(); }
     if (tab === this.current) {
       this.current = null;
       const next = this.tabs[at] ?? this.tabs[at - 1];
       if (next) this.activate(next);
       else {
         this.editor.setModel(null);
-        this.host.hidden = this.diffHost.hidden = true;
+        this.host.hidden = this.diffHost.hidden = this.pages.hidden = true;
         this.empty.hidden = false;
         this.showBanner();
         onActive.forEach((f) => f());
@@ -155,6 +161,7 @@ class Pane {
     const d = this.current?.doc;
     this.banner.hidden = !d || (!d.conflict && !d.external);
     if (!d || this.banner.hidden) return;
+    if (d.banner) return this.banner.replaceChildren(...d.banner());
     if (d.external) return this.banner.replaceChildren('Código de una librería, solo lectura');
     const gone = d.conflict === 'deleted';
     this.banner.replaceChildren(
@@ -266,6 +273,16 @@ export async function openUri(uri: string, at?: monaco.IRange) {
   await show(uri, at);
 }
 
+/** Opens a file in the other half, dividing the editor if it is whole. */
+export async function openBeside(uri: string, direction: 'row' | 'column') {
+  if (!focused.current) return openUri(uri);
+  await loadDoc(uri); // a file that cannot be opened must not leave an empty half
+  note();
+  editorArea.classList.toggle('column', direction === 'column');
+  focusPane(panes.find((p) => p !== focused) ?? addPane(), true);
+  await show(uri);
+}
+
 async function show(uri: string, at?: monaco.IRange) {
   const pane = focused;
   const doc = await loadDoc(uri);
@@ -277,6 +294,19 @@ async function show(uri: string, at?: monaco.IRange) {
   }
   pane.editor.focus();
 }
+
+/** Shows a page, making it unless it is open already. */
+export function openPage<T extends Page>(id: string, title: string, sign: string, make: () => T): T {
+  for (const p of panes) {
+    const t = p.tabs.find((x) => x.id === id);
+    if (t) { p.activate(t); return t.page as T; }
+  }
+  const page = make();
+  focused.activate(focused.add(id, title, undefined, undefined, page, sign));
+  return page;
+}
+/** Closes the pages whose identifier starts like this. */
+export function dropPages(prefix: string) { for (const p of [...panes]) p.tabs.filter((t) => t.page && t.id.startsWith(prefix)).forEach((t) => p.drop(t)); }
 
 function showDiff(id: string, title: string, make: () => { doc?: Doc; diff: Diff }) {
   const old = focused.tabs.find((t) => t.id === id);
@@ -323,6 +353,8 @@ export function unsplit() {
   const active = activeDoc();
   for (const p of rest) {
     for (const t of [...p.tabs]) {
+      // Moving its element first keeps the page alive when its tab is dropped.
+      if (t.page) first.add(t.id, t.title, undefined, undefined, t.page, t.sign);
       if (t.doc && !t.diff && !first.tabs.some((x) => x.id === t.id)) first.add(t.id, t.title, t.doc);
       p.drop(t);
     }
@@ -374,4 +406,6 @@ monaco.editor.registerEditorOpener({
   },
 });
 
+/** Closes a text that no longer exists, without asking. */
+export function dropUri(uri: string) { for (const p of [...panes]) p.tabs.filter((t) => t.id === normal(uri)).forEach((t) => p.drop(t)); }
 export const isOpen = (uri: string) => !!getDoc(normal(uri));

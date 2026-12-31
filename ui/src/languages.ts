@@ -116,3 +116,14 @@ defineTheme('light', {
   'editorWidget.background': '#f7f8fa', 'editorWidget.border': '#c9ccd6', 'focusBorder': '#3574f0',
   'peekViewEditor.background': '#f7f9fd', 'peekViewEditorGutter.background': '#f7f9fd', 'peekView.border': '#3574f0',
 });
+
+// The consoles of what is not SQL. These are not JavaScript or JSON files, so no language server should look at them.
+const STRINGS: monaco.languages.IMonarchLanguageRule[] = [[/"(?:[^"\\]|\\.)*"(?=\s*:)/, 'type'], [/"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'/, 'string'], [/-?\d+(?:\.\d+)?/, 'number'], [/\b(?:true|false|null)\b/, 'keyword']];
+for (const [id, extra] of Object.entries<monaco.languages.IMonarchLanguageRule[]>({
+  mongo: [[/\/\/.*$/, 'comment'], [/\b(?:db|show|use)\b/, 'keyword'], [/\$\w+/, 'type'], [/\.[a-zA-Z]\w*(?=\s*\()/, 'keyword']],
+  elastic: [[/^\s*(?:#|\/\/).*$/, 'comment'], [/^\s*(?:GET|POST|PUT|DELETE|HEAD|PATCH)\b/, 'keyword']],
+})) {
+  monaco.languages.register({ id });
+  monaco.languages.setMonarchTokensProvider(id, { tokenizer: { root: [...extra, ...STRINGS] } });
+  monaco.languages.setLanguageConfiguration(id, { comments: { lineComment: id === 'mongo' ? '//' : '#' }, brackets: [['{', '}'], ['[', ']'], ['(', ')']], autoClosingPairs: [{ open: '{', close: '}' }, { open: '[', close: ']' }, { open: '(', close: ')' }, { open: '"', close: '"' }] });
+}

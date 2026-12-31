@@ -57,6 +57,32 @@ Funciona con Python, Java, JavaScript y TypeScript (Node), C, C++, Rust y Go. En
 14 o posterior si está, y si no CodeLLDB; en su consola, `-exec` delante envía una orden al depurador.
 «Conectar el depurador» se une a un programa que ya está en marcha (Python, Node o Java).
 
+## Bases de datos y mensajería
+
+Archivo, Conectar a una base de datos (o el icono del cilindro, a la izquierda). Funciona con PostgreSQL, MySQL,
+MariaDB, SQLite, SQL Server, Oracle, DuckDB, H2, ClickHouse, Db2, Firebird, Snowflake y Trino, y con cualquier otra
+que tenga conector JDBC, indicando sus coordenadas de Maven o su `.jar`. El conector se descarga de Maven Central la
+primera vez, en `~/.local/share/ai-ide/drivers`. Necesita Java 17 o posterior; si no hay, se instala también.
+
+El panel muestra esquemas, tablas y columnas. Doble clic en una tabla enseña sus datos, que se pueden filtrar, ordenar
+y descargar como CSV. En una consola SQL, o en un archivo `.sql` del proyecto, Ctrl+Intro ejecuta la consulta del
+cursor o la selección. Las conexiones se guardan en `databases.json`, en la carpeta de configuración; las contraseñas,
+solo si se pide, sin cifrar y con permisos solo para el usuario.
+
+Kafka, MongoDB, Redis, Elasticsearch (y OpenSearch) y JMS se conectan desde el mismo sitio. Doble clic en el árbol abre una
+pestaña con el contenido:
+
+- **Kafka**: brokers, temas, particiones y grupos de consumidores. Los mensajes se leen desde el principio, el final, un
+  offset o una fecha, se filtran y se siguen en vivo, sin mover los offsets de ningún grupo. Se entienden texto, JSON,
+  números, bytes y Avro con Schema Registry. También publica mensajes, crea, vacía y borra temas, cambia su
+  configuración y muestra el retraso de cada grupo y mueve sus offsets.
+- **MongoDB**: colecciones, índices y documentos, que se filtran y editan. La consola entiende lo más usado del lenguaje
+  de `mongosh` (`find`, `aggregate`, `insert`, `update`, `delete`, índices…), no JavaScript.
+- **Redis**: claves agrupadas por `:`, con sus valores, su caducidad y una consola. No sigue las redirecciones de un clúster.
+- **Elasticsearch**: índices, búsquedas con la sintaxis de Lucene o en JSON, edición y una consola como la de Kibana.
+- **JMS**: ActiveMQ, Artemis, IBM MQ, RabbitMQ y cualquier otro broker, indicando su conector. Ver una cola no saca sus
+  mensajes. Solo ActiveMQ y Artemis dan la lista de colas; en los demás se añaden por su nombre.
+
 ## Atajos
 
 Siguen los de IntelliJ y se pueden cambiar en Ajustes, Atajos. Ayuda, Atajos de teclado los lista
@@ -92,7 +118,7 @@ Para desarrollar la interfaz: `ai-ide serve`, abre su dirección para iniciar se
 
 ## Estructura
 
-- `crates/core`: archivos, búsqueda, terminales, ejecución, Git, historial local,
+- `crates/core`: archivos, búsqueda, terminales, ejecución, Git, historial local, bases de datos,
   librerías, herramientas, y qué servidor de lenguaje o depurador usa cada archivo. No sabe nada de HTTP.
 - `crates/server`: HTTP, WebSocket, autenticación e interfaz embebida. Binario `ai-ide`.
 - `crates/desktop`: ventana nativa con Tauri.

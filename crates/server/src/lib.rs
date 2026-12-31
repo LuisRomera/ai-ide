@@ -8,7 +8,7 @@ mod sockets;
 
 pub use cli::{Cli, Command, ServeArgs};
 
-use aide_core::{config::{Config, Settings}, term::Terminals};
+use aide_core::{config::{Config, Settings}, db::Databases, term::Terminals};
 use anyhow::Context;
 use axum::{
     body::Body,
@@ -25,6 +25,7 @@ use tokio::net::TcpListener;
 pub struct App {
     pub config: Config,
     pub terminals: Terminals,
+    pub databases: Databases,
     pub token: String,
     pub addr: SocketAddr,
 }
@@ -57,6 +58,7 @@ pub async fn bind(
     let listener = listener.with_context(|| format!("No se puede escuchar en {}:{}", opts.host, opts.port))?;
     let app = Arc::new(App {
         token: config.token()?,
+        databases: Databases::new(config.dir()),
         config,
         terminals: Terminals::default(),
         addr: listener.local_addr()?,

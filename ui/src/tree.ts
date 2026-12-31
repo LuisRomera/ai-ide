@@ -1,9 +1,9 @@
 import { api, basename, dirname, Entry, GitStatus, joinPath, project } from './api';
-import { absolute } from './docs';
+import { absolute, uriOf } from './docs';
 import { ask, attempt, confirm, copy, fileIcon, h, icon, iconButton, menu, MenuItem } from './dom';
 import { isLibrary, forgetLibraries, libraryUri, listLibrary, ROOT } from './libraries';
 import { hooks as lspHooks } from './lsp';
-import { activePath, openDiff, openFile, openUri, pathsMoved } from './tabs';
+import { activePath, openDiff, openBeside, openFile, openUri, pathsMoved } from './tabs';
 
 const children = new Map<string, Entry[]>();
 const expanded = new Set<string>();
@@ -186,7 +186,12 @@ function open(path: string) {
 }
 
 function context(path: string, x: number, y: number) {
-  if (isLibrary(path)) return;
+  const beside = (uri: string): MenuItem[] => [
+    { label: 'Abrir a la derecha', key: 'Mayús+Intro', run: () => openBeside(uri, 'row') }, { label: 'Abrir abajo', run: () => openBeside(uri, 'column') }];
+  if (isLibrary(path)) {
+    if (!entry(path)?.dir) menu(x, y, beside(libraryUri(path)));
+    return;
+  }
   const e = path ? entry(path) : undefined;
   const dir = !e ? '' : e.dir ? path : dirname(path);
   const git = status.get(path);
@@ -195,6 +200,7 @@ function context(path: string, x: number, y: number) {
     { label: 'Nueva carpeta…', run: () => newDir(dir) },
   ];
   if (e && !e.dir) {
+    items.unshift(...beside(uriOf(path)), null);
     items.push(null, { label: `Ejecutar ${e.name}`, run: () => runFile(path) }, { label: `Depurar ${e.name}`, run: () => debugFile(path) });
     if (git && git !== '?' && git !== 'D') items.push({ label: 'Ver cambios', run: () => openDiff(path) });
   }
@@ -236,7 +242,7 @@ rows.addEventListener('keydown', (e) => {
     case 'End': go(list.length - 1); break;
     case 'ArrowRight': if (row?.dir && !expanded.has(row.path)) attempt(() => toggle(row.path)); else go(at + 1); break;
     case 'ArrowLeft': if (row?.dir && expanded.has(row.path)) attempt(() => toggle(row.path)); else { const up = list.slice(0, Math.max(at, 0)).reverse().find((r) => r.depth < (list[at]?.depth ?? 0)); if (up) select(up.e.path); } break;
-    case 'Enter': if (row) open(row.path); break;
+    case 'Enter': if (row && !row.dir && e.shiftKey) attempt(() => openBeside(isLibrary(row.path) ? libraryUri(row.path) : uriOf(row.path), 'row')); else if (row) open(row.path); break;
     case 'F2': if (row && !isLibrary(row.path)) rename(row.path); break;
     case 'Delete': if (row && !isLibrary(row.path)) remove(row.path); break;
     default: return;

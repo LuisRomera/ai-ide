@@ -20,6 +20,9 @@ pub enum Command {
     Tools,
     /// Instala una herramienta de lenguaje: servidor, depurador o JDK
     Install { tool: String },
+    /// Descarga el conector de una base de datos
+    #[command(hide = true)]
+    InstallDriver { driver: String, #[arg(default_value = "")] artifacts: String },
 }
 
 #[derive(Args, Default)]
@@ -64,6 +67,7 @@ impl Command {
                 }
             }
             Command::Install { tool } => tokio::task::block_in_place(|| aide_core::tools::install(&tool))?,
+            Command::InstallDriver { driver, artifacts } => tokio::task::block_in_place(|| aide_core::db::install(&driver, &artifacts))?,
             Command::Serve(args) => {
                 let (app, serve) = bind(config, args.options(&Config::load()?)).await?;
                 write_private(&url_file, &app.url())?;

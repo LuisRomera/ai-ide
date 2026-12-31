@@ -25,7 +25,7 @@ dependencies = [
 
 [[package]]
 name = "ai-ide-desktop"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "aide-core",
  "aide-server",
@@ -39,7 +39,7 @@ dependencies = [
 
 [[package]]
 name = "aide-core"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "dirs 6.0.0",
  "flate2",
@@ -61,7 +61,7 @@ dependencies = [
 
 [[package]]
 name = "aide-server"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "aide-core",
  "anyhow",

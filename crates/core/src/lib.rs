@@ -1,6 +1,7 @@
 //! IDE engine: everything that touches the machine, with no knowledge of HTTP or UI.
 
 pub mod config;
+pub mod db;
 pub mod debug;
 pub mod files;
 pub mod git;

@@ -5,6 +5,7 @@ import './style.css';
 import { api, dirname, project } from './api';
 import * as bp from './breakpoints';
 import { commands, execute, handleKey, item, items, keyOf, register, showKey } from './commands';
+import { canRunQuery, consoleHere, databasePanel, loadDatabases, newConnection, pickConnection, runSql, stopSql, sqlRunning } from './database';
 import * as dbg from './debug';
 import { breakpointsDialog, buildTools, debugPanel, evaluateDialog, focusConsole, watchSelection } from './debugpanel';
 import { absolute, allDocs, beforeSave, checkDisk, onDocSaved, reload, saveAll, saveByUser } from './docs';
@@ -16,6 +17,7 @@ import { palette } from './palette';
 import { branchButton, commitPanel, focusSearch, loadTodos, problemCount, problemsPanel, projectTitle, refreshGit, searchPanel, todoPanel } from './panels';
 import { applyPrefs, prefs, theme } from './prefs';
 import { canRun, debug, edit as editRuns, loadRun, run, runBar, runFile, runWithArguments } from './run';
+import { resultsPanel, resultsHooks } from './results';
 import { keymapText, openSettings } from './settings';
 import * as tabs from './tabs';
 import { adopt, focusTerminal, isRunning, openTerminal, restoreTerminals, setShowTerminals, stopCommand, terminalPanel } from './terminal';
@@ -36,9 +38,11 @@ const sides: Record<string, Panel> = {
   project: { el: tree.treePanel, icon: 'folder', label: 'Proyecto', key: 'Alt+1' },
   commit: { el: commitPanel, icon: 'commit', label: 'Commit', key: 'Alt+0' },
   search: { el: searchPanel, icon: 'search', label: 'Buscar en el proyecto', key: 'Ctrl+Shift+F' },
+  database: { el: databasePanel, icon: 'database', label: 'Bases de datos', key: 'Alt+2', open: loadDatabases },
 };
 const bottoms: Record<string, Panel> = {
   usages: { el: usagesPanel, icon: 'usages', label: 'Usos', key: 'Alt+3' },
+  results: { el: resultsPanel, icon: 'table', label: 'Resultados de consultas', key: '' },
   debug: { el: debugPanel, icon: 'debug', label: 'Depurar', key: 'Alt+5' },
   todo: { el: todoPanel, icon: 'todo', label: 'TODO', key: '', open: loadTodos },
   git: { el: git.logPanel, icon: 'branch', label: 'Git', key: 'Alt+9', open: git.loadLog },
@@ -78,6 +82,7 @@ function showSide(id: string, toggle = false) {
   arrange();
   remember();
   if (!layout.side) activeEditor().focus();
+  if (layout.side) attempt(() => sides[layout.side].open?.());
   if (layout.side === 'project') tree.treePanel.querySelector<HTMLElement>('.tree')!.focus();
 }
 /** From the keyboard: go to the panel, or hide it when already there. */
@@ -137,6 +142,7 @@ register(
   { id: 'open', name: 'Abrir o crear un proyecto…', run: () => chooseProject(project.root) },
   { id: 'clone', name: 'Clonar un repositorio…', run: () => git.clone(dirname(project.root) || '/') },
   { id: 'close-project', name: 'Cerrar proyecto', run: () => goTo('') },
+  { id: 'db-new', name: 'Conectar a una base de datos, Kafka, Redis…', run: () => { showSide('database'); return newConnection(); } },
   { id: 'settings', name: 'Ajustes…', key: 'Ctrl+Alt+S', run: () => openSettings() },
   { id: 'languages', name: 'Lenguajes y herramientas…', run: () => openSettings('Lenguajes') },
   { id: 'save', name: 'Guardar todo', key: 'Ctrl+S', run: saveByUser },
@@ -205,6 +211,9 @@ register(
   // Run
   { id: 'run', name: 'Ejecutar', key: 'Shift+F10', run, when: canRun }, { id: 'debug', name: 'Depurar', key: 'Shift+F9', run: debug, when: canRun },
   { id: 'run-file', name: 'Ejecutar el archivo actual', key: 'Ctrl+Shift+F10', run: () => runFile(activePath()!), when: editable }, { id: 'debug-file', name: 'Depurar el archivo actual', key: 'Ctrl+Shift+F9', run: () => dbg.debugFile(activePath()!), when: editable },
+  { id: 'sql-run', name: 'Ejecutar la consulta', key: 'Ctrl+Enter', run: runSql, when: () => canRunQuery() && (editorFocused() || !!document.querySelector('.menu')) },
+  { id: 'sql-stop', name: 'Detener la consulta', run: stopSql, when: sqlRunning },
+  { id: 'sql-console', name: 'Abrir una consola de base de datos…', run: consoleHere }, { id: 'sql-connection', name: 'Elegir la base de datos de este archivo SQL…', run: pickConnection, when: () => editable() && activeDoc()!.model.getLanguageId() === 'sql' },
   { id: 'run-args', name: 'Ejecutar con argumentos…', run: runWithArguments, when: editable }, { id: 'run-edit', name: 'Editar configuraciones…', run: editRuns },
   { id: 'attach', name: 'Conectar el depurador a un programa…', run: attachDialog },
   { id: 'stop', name: 'Detener', key: 'Ctrl+F2', run: () => (dbg.active() ? dbg.stop() : stopCommand()), when: () => dbg.active() || isRunning() },
@@ -233,6 +242,7 @@ register(
   // Window
   { id: 'terminal', name: 'Nuevo terminal', run: () => openTerminal('') }, { id: 'terminal-here', name: 'Terminal en la carpeta del archivo', run: () => openTerminal(dirname(activePath()!)), when: editable },
   { id: 'split-right', name: 'Dividir a la derecha', run: () => tabs.split('row'), when: hasDoc }, { id: 'split-down', name: 'Dividir abajo', run: () => tabs.split('column'), when: hasDoc },
+  { id: 'open-right', name: 'Abrir otro archivo a la derecha…', run: () => palette('files', 'row') }, { id: 'open-down', name: 'Abrir otro archivo abajo…', run: () => palette('files', 'column') },
   { id: 'unsplit', name: 'Quitar la división', run: tabs.unsplit, when: tabs.isSplit }, { id: 'other-pane', name: 'Pasar al otro lado de la división', run: tabs.otherPane, when: tabs.isSplit },
   { id: 'next-tab', name: 'Pestaña siguiente', key: 'Alt+ArrowRight', run: () => tabs.cycle(1) }, { id: 'previous-tab', name: 'Pestaña anterior', key: 'Alt+ArrowLeft', run: () => tabs.cycle(-1) },
   { id: 'close', name: 'Cerrar la pestaña', key: 'Ctrl+F4', run: tabs.closeActive, when: hasDoc }, { id: 'close-others', name: 'Cerrar las demás pestañas', run: tabs.closeOthers }, { id: 'close-all', name: 'Cerrar todas las pestañas', run: tabs.closeAll },
@@ -250,19 +260,19 @@ const recentProjects = async (): Promise<(MenuItem | null)[]> => {
 const sub = (label: string, ids: string): MenuItem => ({ label, sub: () => items(ids) });
 
 const bar = menuBar([
-  ['Archivo', () => [...items('new-file new-dir - open'), { label: 'Proyectos recientes', sub: recentProjects }, ...items('clone close-project - settings languages - save reload revert-file history - rename-file delete-file download')]],
+  ['Archivo', () => [...items('new-file new-dir - open db-new'), { label: 'Proyectos recientes', sub: recentProjects }, ...items('clone close-project - settings languages - save reload revert-file history - rename-file delete-file download')]],
   ['Editar', () => [...items('undo redo - cut copy paste copy-path copy-reference - find replace find-next find-previous find-files replace-files -'),
     sub('Selección y cursores', 'select-all expand shrink column - next-occurrence all-occurrences cursor-above cursor-below'), sub('Líneas y texto', 'duplicate delete-line join new-line sort - upper lower')]],
-  ['Ver', () => [sub('Paneles', 'panel-project panel-commit panel-usages panel-debug panel-todo panel-git panel-problems panel-terminal - hide-panels'), sub('Apariencia', 'theme fullscreen - zoom-in zoom-out zoom-reset'),
+  ['Ver', () => [sub('Paneles', 'panel-project panel-commit panel-database panel-results panel-usages panel-debug panel-todo panel-git panel-problems panel-terminal - hide-panels'), sub('Apariencia', 'theme fullscreen - zoom-in zoom-out zoom-reset'),
     sub('Editor', 'line-numbers wrap whitespace minimap usage-counts inlay'), null, ...items('doc peek params - recent')]],
   ['Navegar', () => items('back forward - everywhere go-symbol go-file line structure - definition implementation type usages - callers callees subtypes supertypes - next-problem previous-problem bracket reveal')],
   ['Código', () => [...items('generate complete fix - comment comment-block - format format-selection imports indent - line-up line-down'), sub('Plegar', 'fold unfold fold-all unfold-all')]],
   ['Refactorizar', () => items('refactor - rename extract inline rewrite - rename-file delete-file')],
-  ['Ejecutar', () => [...items('run debug run-file debug-file run-args run-edit attach - stop debug-restart - resume pause step-over step-into step-out run-to-cursor show-current - evaluate watch console - breakpoint breakpoints mute')]],
+  ['Ejecutar', () => [...items('run debug run-file debug-file run-args run-edit attach - stop debug-restart - resume pause step-over step-into step-out run-to-cursor show-current - evaluate watch console - breakpoint breakpoints mute'), null, sub('Consultas', 'sql-run sql-stop - sql-console sql-connection')]],
   ['Git', () => (git.inRepo()
     ? [...items('commit push pull fetch - log'), sub('Este archivo', 'diff diff-branch file-log blame'), sub('Ramas', 'branch-switch branch-new branch-rename branch-delete - merge rebase - op-continue op-abort'), ...items('stash unstash tag remote - clone')]
     : items('git-init clone'))],
-  ['Ventana', () => items('terminal terminal-here - split-right split-down unsplit other-pane - next-tab previous-tab - close close-others close-all - restart-lsp')],
+  ['Ventana', () => items('terminal terminal-here - open-right open-down split-right split-down unsplit other-pane - next-tab previous-tab - close close-others close-all - restart-lsp')],
   ['Ayuda', () => items('find-action keys - about')],
 ]);
 
@@ -311,6 +321,7 @@ hooks.install = async (tool) => {
   toast('Herramienta instalada.');
   restart();
 };
+resultsHooks.show = () => showBottom('results');
 usagesHooks.show = () => showBottom('usages');
 git.gitHooks.showLog = () => { layout.bottom = 'git'; arrange(); remember(); };
 dbg.onStart.push(() => showBottom('debug'));
@@ -337,6 +348,7 @@ tabs.extendEditors((editor) => {
   own('callers', 'navigation', 1.7);
   own('run-file', '2_run', 1);
   own('debug-file', '2_run', 2);
+  own('sql-run', '2_run', 0);
   own('evaluate', '2_run', 3);
   own('watch', '2_run', 4);
   own('blame', '3_git', 1);
@@ -465,6 +477,7 @@ async function openProject(root: string) {
   onDocSaved.push(refreshGitSoon);
   connectWatcher();
   await Promise.all([tree.loadTree(), refreshGit(), loadRun(project.root), tabs.restoreTabs(), restoreTerminals()]);
+  if (layout.side === 'database') await loadDatabases();
   if (layout.bottom) await bottoms[layout.bottom]?.open?.();
 }
 

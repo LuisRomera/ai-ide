@@ -21,6 +21,8 @@ export interface Language { name: string; ext: string[]; run: string; run_window
 export interface DebugPlan {
   adapter: string; launch: Record<string, unknown>; build: string | null; cargo: string[] | null; cwd: string; install: string | null;
 }
+export interface Connection { id: string; name: string; driver: string; url: string; user: string; password?: string; has_password?: boolean; artifacts?: string; options?: Record<string, string> }
+export interface Driver { id: string; kind: string; name: string; url: string; port: number; user: string; download_mb: number; installed: boolean }
 export interface SearchQuery { q: string; case: boolean; word: boolean; regex: boolean }
 
 export class ApiError extends Error {
@@ -98,6 +100,8 @@ export const api = {
   debugCommand: (command: string, cwd: string) => call<DebugPlan>('GET', query('/api/debug/plan', { root: root(), command, cwd })),
   debugCargo: (cwd: string, args: string[]) => call<string>('POST', '/api/debug/cargo', { root: root(), cwd, args }),
   lsp: (language: string) => call<LspServer>('GET', query('/api/lsp', { language, root: root() })),
+  databases: () => call<{ connections: Connection[]; drivers: Driver[] }>('GET', '/api/db'),
+  db: <T = null>(op: string, args: object) => call<T>('POST', '/api/db', { op, ...args }),
   terms: () => call<TermInfo[]>('GET', query('/api/terms', { root: root() })),
   newTerm: (t: { command?: string; argv?: string[]; env?: Record<string, string | null>; cwd?: string; title: string; cols?: number; rows?: number }) =>
     call<TermInfo>('POST', '/api/terms', { root: root(), ...t }),

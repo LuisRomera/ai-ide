@@ -1,5 +1,5 @@
 use crate::Shared;
-use aide_core::{config::Settings, debug, files, git, history, libraries, lsp, project, run, search, term, tools, Error};
+use aide_core::{config::Settings, db, debug, files, git, history, libraries, lsp, project, run, search, term, tools, Error};
 use axum::{
     extract::{DefaultBodyLimit, Path, Query, State},
     http::StatusCode,
@@ -73,6 +73,7 @@ pub fn routes() -> Router<Shared> {
         .route("/api/git", get(git_status).post(git_action))
         .route("/api/git/original", get(git_original))
         .route("/api/lsp", get(lsp_info))
+        .route("/api/db", get(databases).post(database))
         .route("/api/terms", get(terms).post(new_term))
         .route("/api/terms/{id}", delete(close_term))
         .route("/api/terms/{id}/stop", post(stop_term))
@@ -342,18 +343,17 @@ async fn all_tools() -> Reply {
     blocking(|| Ok(tools::list())).await
 }
 
-/// Installs in a terminal of the project, where the user can watch and cancel it.
+/// Runs this program in a terminal of the project, where the user can watch and cancel it.
+fn run_self(app: &Shared, root: &std::path::Path, title: &str, args: Vec<String>) -> aide_core::Result<term::Info> {
+    let exe = std::env::current_exe()?.to_string_lossy().into_owned();
+    // On Linux, a program replaced while running gets this suffix.
+    let argv = [vec![exe.trim_end_matches(" (deleted)").to_owned()], args].concat();
+    let spawn: term::Spawn = serde_json::from_value(json!({ "root": root, "title": title, "argv": argv })).map_err(std::io::Error::from)?;
+    Ok(app.terminals.spawn(spawn)?.info())
+}
+
 async fn install_tool(State(app): State<Shared>, Path(id): Path<String>, Json(at): Json<At>) -> Reply {
-    blocking(move || {
-        let exe = std::env::current_exe()?.to_string_lossy().into_owned();
-        // On Linux, a program replaced while running gets this suffix.
-        let exe = exe.trim_end_matches(" (deleted)").to_owned();
-        let title = format!("Instalar {id}");
-        let spawn = json!({ "root": at.root, "title": title, "argv": [exe, "install", id] });
-        let spawn: term::Spawn = serde_json::from_value(spawn).map_err(std::io::Error::from)?;
-        Ok(app.terminals.spawn(spawn)?.info())
-    })
-    .await
+    blocking(move || run_self(&app, &at.root, &format!("Instalar {id}"), vec!["install".into(), id])).await
 }
 
 async fn remove_tool(Path(id): Path<String>) -> Reply {
@@ -391,6 +391,48 @@ async fn debug_cargo(Json(c): Json<CargoBuild>) -> Reply {
 
 async fn lsp_info(Query(l): Query<Lang>) -> Reply {
     blocking(move || Ok(lsp::find(&l.language, &l.root))).await
+}
+
+async fn databases(State(app): State<Shared>) -> Reply {
+    blocking(move || Ok(json!({ "connections": app.databases.list()?, "drivers": db::drivers() }))).await
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case")]
+enum DbAction {
+    Save { connection: db::Connection, #[serde(default)] forget: bool },
+    Remove { id: String },
+    /// Whether the driver has been downloaded.
+    Ready { connection: db::Connection },
+    Install { root: PathBuf, connection: db::Connection },
+    Test { connection: db::Connection },
+    Connect { id: String, password: Option<String> },
+    Disconnect { id: String },
+    Console { id: String },
+    SaveConsole { id: String, text: String },
+    /// Anything the bridge does with an open connection.
+    Ask { request: Value },
+}
+
+async fn database(State(app): State<Shared>, Json(a): Json<DbAction>) -> Reply {
+    blocking(move || {
+        let d = &app.databases;
+        Ok(match a {
+            DbAction::Save { connection, forget } => d.save(connection, forget)?,
+            DbAction::Remove { id } => json!(d.remove(&id)?),
+            DbAction::Ready { connection } => json!(db::ready(&connection)?),
+            DbAction::Install { root, connection: c } => {
+                json!(run_self(&app, &root, "Instalar el conector", vec!["install-driver".into(), c.driver, c.artifacts])?)
+            }
+            DbAction::Test { connection } => d.test(connection)?,
+            DbAction::Connect { id, password } => d.connect(&id, password)?,
+            DbAction::Disconnect { id } => d.disconnect(&id)?,
+            DbAction::Console { id } => json!(d.console(&id)?),
+            DbAction::SaveConsole { id, text } => json!(d.save_console(&id, &text)?),
+            DbAction::Ask { request } => d.ask(request)?,
+        })
+    })
+    .await
 }
 
 async fn terms(State(app): State<Shared>, Query(q): Query<At>) -> Reply {

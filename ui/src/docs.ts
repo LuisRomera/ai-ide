@@ -15,6 +15,10 @@ export interface Doc {
   dirty: boolean;
   /** The disk copy no longer matches what we loaded. */
   conflict: '' | 'changed' | 'deleted';
+  /** For text that is not a file but can be edited, such as SQL consoles. */
+  store?: (text: string) => Promise<unknown>;
+  /** What to show above the text. */
+  banner?: () => (Node | string)[];
 }
 
 const docs = new Map<string, Doc>();
@@ -38,7 +42,7 @@ export function pathOf(uri: string): string | null {
 }
 
 /** Text that is not a file on disk, such as library classes, by URI scheme. */
-export const schemes: Record<string, (raw: string) => Promise<{ content: string; name: string; language?: string }>> = {};
+export const schemes: Record<string, (raw: string) => Promise<{ content: string; name: string; language?: string; store?: Doc['store']; banner?: Doc['banner'] }>> = {};
 
 const raws = new Map<string, string>();
 /** Normalises a URI. Servers compare some of theirs as text, so the original is kept. */
@@ -50,7 +54,7 @@ export function normal(raw: string): string {
 export const rawUri = (uri: string) => raws.get(uri) ?? uri;
 
 /** Installed libraries inside the project look like any other file, but an edit there gets lost. */
-export const isReadOnly = (d: Doc) => d.external || /(^|\/)(node_modules|site-packages)\//.test(d.path);
+export const isReadOnly = (d: Doc) => (d.external && !d.store) || /(^|\/)(node_modules|site-packages)\//.test(d.path);
 
 export const allDocs = () => [...docs.values()];
 export const getDoc = (uri: string) => docs.get(uri);
@@ -76,9 +80,9 @@ async function read(uri: string): Promise<Doc> {
   if (parsed.scheme !== 'file') {
     const get = schemes[parsed.scheme];
     if (!get) throw new Error(`No se puede abrir ${uri}`);
-    const { content, name, language } = await get(rawUri(uri));
+    const { content, name, language, store, banner } = await get(rawUri(uri));
     const model = monaco.editor.createModel(content, language, parsed);
-    return add({ uri, model, path: name, name: basename(name), external: true, version: '', dirty: false, conflict: '' });
+    return add({ uri, model, path: name, name: basename(name), external: true, version: '', dirty: false, conflict: '', store, banner });
   }
   const rel = pathOf(uri);
   const abs = monaco.Uri.parse(uri).fsPath.replaceAll('\\', '/');
@@ -110,11 +114,12 @@ const saving = new Map<Doc, Promise<void>>();
 /** Saves if needed. Saves of one file never overlap, so versions stay in order. */
 export async function save(d: Doc, force = false): Promise<void> {
   while (saving.has(d)) await saving.get(d)!.catch(() => {});
-  if (d.external || (!d.dirty && !force) || (d.conflict && !force)) return;
+  if ((d.external && !d.store) || (!d.dirty && !force) || (d.conflict && !force)) return;
   const p = (async () => {
     const at = d.model.getAlternativeVersionId();
     try {
-      d.version = await api.write(d.path, d.model.getValue(), force ? null : d.version);
+      if (d.store) await d.store(d.model.getValue());
+      else d.version = await api.write(d.path, d.model.getValue(), force ? null : d.version);
     } catch (e) {
       if (e instanceof ApiError && e.status === 409) {
         d.conflict = 'changed';

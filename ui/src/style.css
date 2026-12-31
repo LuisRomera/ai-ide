@@ -276,7 +276,7 @@ dialog textarea { width: 100% }
 .ref.head { border-color: var(--accent); color: var(--text) }
 
 /* Settings */
-.check { display: flex !important; align-items: center; gap: 8px; margin: 6px 0; color: var(--text) !important }
+.check:not([hidden]) { display: flex !important } .check { align-items: center; gap: 8px; margin: 6px 0; color: var(--text) !important }
 .commit-form .check { margin: 0 0 8px }
 dialog.settings { width: min(920px, 96vw) }
 .settings-body { display: flex; gap: 18px; height: min(560px, 68vh) }
@@ -295,3 +295,68 @@ fieldset label.long > :last-child { flex: 1; width: auto }
 .status .offer { color: var(--warning) }
 .toast .message { flex: 1; white-space: pre-line } .toast .message button { display: block; margin-top: 8px }
 .icon-library { color: var(--warning) }
+
+/* Databases */
+.db-tree { flex: 1; overflow: auto; padding-bottom: 20px }
+.db-tree .row { outline-offset: -2px }
+.db-tree .row .icon { color: var(--muted) }
+.db-tree .row .twist { display: inline-grid; place-items: center }
+.db-tree .row.connected > .icon { color: var(--ok) }
+.db-tree .row .icon-key { color: var(--warning) }
+.db-tree .row.system .name { color: var(--muted) }
+.db-tree .row.loading .name::after { content: ' …' }
+.db-tree .row .name { flex: none; max-width: 75% }
+.db-form { display: grid; gap: 10px }
+.db-form label:not(.check) { display: grid; gap: 4px; color: var(--muted) } .db-form label > :is(input, select, textarea) { color: var(--text) }
+.db-form p { margin: 4px 0 0; font-size: 12px }
+.db-server { display: grid; grid-template-columns: 1fr 110px; gap: 10px }
+.db-access { display: grid; grid-template-columns: 1fr 1fr; gap: 10px }
+.db-note { white-space: pre-line; color: var(--muted) } .db-note:empty { display: none } .db-note.good { color: var(--ok) } .db-note.bad { color: var(--error) }
+.result-bodies { flex: 1; min-height: 0; position: relative; display: flex; flex-direction: column }
+.result-bodies > .output { flex: 1 }
+.results-panel.busy .result-bodies { opacity: .6 }
+.results-panel .stop:not(:disabled) { color: var(--error) }
+.result { flex: 1; min-height: 0; display: flex; flex-direction: column }
+.result-filter { display: flex; align-items: center; gap: 8px; padding: 3px 8px; color: var(--muted); border-bottom: 1px solid var(--border); font-size: 12px }
+.result-filter input { flex: 1; border: 0; background: none; color: var(--text) }
+.result-foot { display: flex; align-items: center; gap: 12px; padding: 2px 10px; min-height: 26px; color: var(--muted); font-size: 12px; border-top: 1px solid var(--border); background: var(--panel) }
+.result-foot button { padding: 1px 8px }
+.grid { flex: 1; min-height: 0; overflow: auto; font: 12px/24px 'JetBrains Mono Variable', monospace; outline: 0; user-select: none }
+.grid-head { display: flex; position: sticky; top: 0; z-index: 2; background: var(--panel); height: 24px; min-width: 100% }
+.grid-name { position: relative; flex: none; display: flex; border: 0; border-radius: 0; border-right: 1px solid var(--border); padding: 0 8px; font: inherit; font-weight: 600; text-align: left; overflow: hidden; white-space: pre }
+.grid-size { position: absolute; right: 0; top: 0; bottom: 0; width: 7px; cursor: col-resize; touch-action: none }
+.grid-rows { position: relative }
+.grid-row { position: absolute; left: 0; display: flex; height: 24px; border-bottom: 1px solid var(--border) }
+.grid-row:hover { background: var(--hover) }
+.grid-cell, .grid-number { flex: none; padding: 0 8px; border-right: 1px solid var(--border); overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.grid-number { text-align: right; color: var(--muted); background: var(--panel); position: sticky; left: 0; z-index: 1 }
+.grid-cell.number { text-align: right } .grid-cell.null { color: var(--muted); font-style: italic }
+.grid-cell.selected { box-shadow: inset 0 0 0 1px var(--accent) } .grid:focus .grid-cell.selected { background: var(--selected) }
+.db-form details > .db-form { margin-top: 10px } .db-form summary { cursor: pointer; color: var(--muted); display: flex; align-items: center; gap: 4px } .db-form [open] > summary .icon { rotate: 90deg }
+.db-hint { padding-left: 40px }
+.page, .page-tabs { height: 100%; display: flex; flex-direction: column; min-height: 0; background: var(--bg) }
+.page-tabs > .page { flex: 1; height: auto }
+.page-tabs > nav { display: flex; align-items: center; gap: 4px; padding: 5px 8px; border-bottom: 1px solid var(--border); background: var(--panel) }
+.page-tabs > nav button:not(.primary) { border-color: transparent; padding: 3px 10px }
+.page-tabs > nav button[aria-pressed='true'] { background: var(--selected) }
+.page-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 6px 8px; border-bottom: 1px solid var(--border); font-size: 12px }
+.page-tools label:not(.check) { display: flex; align-items: center; gap: 6px; color: var(--muted) } .page-tools label > :is(input, select) { color: var(--text) }
+.page-tools :is(input:not([type='checkbox']), select, button) { padding: 3px 7px } .page-tools .check { margin: 0 }
+.page-tools > input { flex: 1; min-width: 140px } .page-tools input.short { flex: none; width: 76px; min-width: 0 } .page-tools input[type='datetime-local'] { flex: none }
+.page-tools .grow { flex: 1; min-width: 220px } .page-tools .grow input { flex: 1 }
+.page-tools button[aria-pressed='true'] { background: var(--ok); border-color: var(--ok); color: #fff }
+.page-body { flex: 1; min-height: 0; display: flex }
+.page-list { flex: 1; min-width: 0; display: flex; flex-direction: column } .page.busy .page-list { opacity: .6 }
+.page-detail { width: 40%; flex: none; overflow: auto; padding: 8px 12px; border-left: 1px solid var(--border) }
+.page-detail h3 { font-size: 12px; margin: 12px 0 4px; color: var(--muted); font-weight: 600 }
+.page-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 10px } .page-actions button:not(.icon-button) { padding: 3px 9px; font-size: 12px }
+.page-text { flex: 1; min-height: 0; display: flex; padding: 8px } .page-text textarea { flex: 1; resize: none }
+.facts { display: grid; grid-template-columns: auto 1fr; gap: 2px 14px; margin: 0; font-size: 12px } .facts dt { color: var(--muted) } .facts dd { margin: 0; overflow-wrap: anywhere; user-select: text }
+.text-view { margin: 0; padding: 8px; font: 12px/1.5 'JetBrains Mono Variable', monospace; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; background: var(--panel); border-radius: 5px }
+.j-key { color: var(--git-modified) } .j-text { color: var(--ok) } .j-value { color: var(--warning) }
+.result-text { flex: 1; min-height: 0; overflow: auto } .result-text .text-view { background: none }
+.result-foot.bad { color: var(--error) }
+.result-bodies > .page { flex: 1; height: auto }
+.grid-row.chosen { background: var(--selected) }
+.health { width: 8px; height: 8px; border-radius: 4px; flex: none; background: var(--muted) } .health.green { background: var(--ok) } .health.yellow { background: var(--warning) } .health.red { background: var(--error) }
+dialog.editor { width: min(900px, 94vw) } dialog.editor .text-view { max-height: 65vh; overflow: auto }

@@ -47,6 +47,18 @@ const PATHS: Record<string, string> = {
   todo: 'M2.500 4.500l1 1 2-2M2.500 10.500l1 1 2-2M8 4.500h6M8 11h6',
   usages: 'M2.500 3h11M5 6.500h8.500M5 10h8.500M7.500 13.500h6',
   split: 'M2 3h12v10H2zM8 3v10',
+  database: 'M3 4c0-1 2.200-1.800 5-1.800S13 3 13 4v8c0 1-2.200 1.800-5 1.800S3 13 3 12zM3 4c0 1 2.200 1.800 5 1.800S13 5 13 4M3 8c0 1 2.200 1.800 5 1.800S13 9 13 8',
+  table: 'M2 3h12v10H2zM2 6.500h12M6.500 6.500V13',
+  view: 'M1.500 8S4 3.800 8 3.800 14.500 8 14.500 8 12 12.200 8 12.200 1.500 8 1.500 8zM8 6.200a1.800 1.800 0 1 0 0 3.600 1.800 1.800 0 0 0 0-3.600z',
+  column: 'M5.500 3h5v10h-5z',
+  key: 'M5 5.500a2.500 2.500 0 1 0 0 5 2.500 2.500 0 0 0 0-5zM7.500 8H14v2.500M11.500 8v2',
+  schema: 'M8 2.500L2.500 5.500 8 8.500l5.500-3zM2.500 8.500l5.500 3 5.500-3',
+  copy: 'M6 5.500h7.500v8H6zM10.500 5.500v-3H3v8h3',
+  topic: 'M2.500 4h11M2.500 8h11M2.500 12h7',
+  group: 'M5.500 3.500a2 2 0 1 0 0 4 2 2 0 0 0 0-4zM2 13c0-2.500 1.500-3.800 3.500-3.800S9 10.500 9 13M10.500 4a1.800 1.800 0 1 1 0 3.600M11 9.300c1.800.200 3 1.500 3 3.700',
+  server: 'M2.500 3h11v4h-11zM2.500 9h11v4h-11zM5 5h.1M5 11h.1',
+  queue: 'M2.500 3h11v3h-11zM2.500 8h11M2.500 10.500h11M2.500 13h11',
+  save: 'M8 2.500v7M5 7l3 3 3-3M3 13h10',
   undo: 'M5.500 3.500L3 6l2.500 2.500M3 6h6a3.500 3.500 0 0 1 0 7H6',
 };
 
@@ -70,7 +82,7 @@ const BADGES: [string, string, string][] = [
   ['java', 'J', '#e0705a'], ['kt kts', 'K', '#a97bff'], ['go', 'Go', '#4fb8d4'], ['c h', 'C', '#7a9fd0'], ['cpp cc cxx hpp', 'C+', '#7a9fd0'],
   ['cs', 'C#', '#9a75d6'], ['rb', 'Rb', '#d6605a'], ['php', 'Ph', '#8c93d0'], ['swift', 'Sw', '#ee7d50'], ['html htm', '<>', '#e07a50'],
   ['css scss less', '#', '#5a9be0'], ['json jsonc', '{}', '#c9a94f'], ['md mdx', 'M', '#7fa7c9'], ['toml yaml yml ini cfg conf lock', '≡', '#8f98a3'],
-  ['sh bash zsh fish ps1 bat', '$', '#7cb37a'], ['sql', 'Db', '#c98ac0'], ['svg png jpg jpeg gif webp ico', '▣', '#7cb37a'], ['xml', '<>', '#c99a5a'],
+  ['sh bash zsh fish ps1 bat', '$', '#7cb37a'], ['sql', 'Db', '#c98ac0'], ['mongo', 'Mg', '#7cb37a'], ['redis', 'Re', '#d6605a'], ['elastic', 'Es', '#5c9fd6'], ['svg png jpg jpeg gif webp ico', '▣', '#7cb37a'], ['xml', '<>', '#c99a5a'],
 ];
 
 export function fileIcon(name: string): HTMLElement {

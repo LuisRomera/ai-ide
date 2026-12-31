@@ -63,6 +63,18 @@ Siguen los de IntelliJ y se pueden cambiar en Ajustes, Atajos. Ayuda, Atajos de 
 todos, y Ctrl+Mayús+A busca cualquier acción. El navegador se reserva algunos (Ctrl+W, Ctrl+T, Ctrl+N);
 en la app de escritorio funcionan.
 
+## Instalar en Mac (Apple Silicon)
+
+Descarga el `.dmg` de la [última versión](https://github.com/LuisRomera/ai-ide/releases/latest) y arrastra
+AI IDE a Aplicaciones. La app no está notarizada por Apple, así que macOS la bloquea la primera vez.
+Para permitirla:
+
+```sh
+xattr -dr com.apple.quarantine "/Applications/AI IDE.app"
+```
+
+Al subir una etiqueta `vX.Y.Z`, `.github/workflows/release.yml` compila el `.dmg` y publica la versión.
+
 ## Compilar
 
 Requiere Rust y Node 20 o posterior.

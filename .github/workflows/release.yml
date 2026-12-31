@@ -1,0 +1,70 @@
+# Publishes the macOS (Apple Silicon) app when a version tag is pushed.
+name: release
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  macos-arm64:
+    runs-on: macos-latest
+    env:
+      TARGET: aarch64-apple-darwin
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check that the tag matches the version
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          [ "v$version" = "$GITHUB_REF_NAME" ] || { echo "::error::Tag $GITHUB_REF_NAME, but Cargo.toml says $version"; exit 1; }
+          echo "DMG=ai-ide-$version-macos-arm64.dmg" >> "$GITHUB_ENV"
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm, cache-dependency-path: ui/package-lock.json }
+      - run: rustup toolchain install stable --profile minimal && rustup default stable && rustup target add $TARGET
+      - run: npm ci && npm run build
+        working-directory: ui
+      - run: cargo test
+      - run: npx --yes @tauri-apps/cli@2 build --target $TARGET --bundles app,dmg
+        working-directory: crates/desktop
+      - name: Open the app from the disk image
+        run: |
+          mv target/$TARGET/release/bundle/dmg/*.dmg "$DMG"
+          hdiutil attach "$DMG" -nobrowse -mountpoint /tmp/ai-ide
+          app="/tmp/ai-ide/AI IDE.app"
+          codesign --verify --deep --strict "$app"
+          lipo -archs "$app/Contents/MacOS/ai-ide-desktop" | grep -qw arm64
+          open "$app"
+          for _ in $(seq 60); do
+            sleep 1
+            pid=$(pgrep -x ai-ide-desktop | head -1) || continue
+            port=$(lsof -nP -a -p "$pid" -iTCP -sTCP:LISTEN -Fn | sed -n 's/^n.*:\([0-9]*\)$/\1/p' | head -1) || continue
+            [ -n "$port" ] || continue
+            # Another process connected to the app's port is the web view showing the interface.
+            if lsof -nP -iTCP:"$port" -sTCP:ESTABLISHED -Fp | grep '^p' | grep -qvx "p$pid"; then
+              echo "::notice::The app opened and its window loaded the interface"
+              kill "$pid"
+              exit 0
+            fi
+          done
+          echo "::error::The window did not load the interface (pid=${pid:-none} port=${port:-none})"
+          exit 1
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          shasum -a 256 "$DMG" > "$DMG.sha256"
+          cat > notes.md <<'NOTES'
+          App de escritorio para Mac con Apple Silicon (M1 o posterior), macOS 11 o posterior.
+
+          1. Abre el `.dmg` y arrastra **AI IDE** a Aplicaciones.
+          2. La app no está notarizada por Apple, así que macOS la bloquea la primera vez. Para permitirla, ejecuta en Terminal:
+
+             ```sh
+             xattr -dr com.apple.quarantine "/Applications/AI IDE.app"
+             ```
+          NOTES
+          gh release create "$GITHUB_REF_NAME" "$DMG" "$DMG.sha256" --verify-tag --title "AI IDE $GITHUB_REF_NAME" --notes-file notes.md

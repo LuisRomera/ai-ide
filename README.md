@@ -117,6 +117,17 @@ desde el propio panel, y también se entra en la cuenta desde ahí.
 - **Cuánto se le deja hacer**, en cada conversación: preguntar cada cambio y cada comando, aceptar los cambios y preguntar
   los comandos, solo planificar, o todo sin preguntas. Mayús+Tab pasa de uno a otro. Las preguntas enseñan las líneas que
   cambian, y se puede contestar que no y decir qué hacer en su lugar.
+- **Todo el IDE a su alcance**: pueden usar tus conexiones a bases de datos, Kafka, Redis, MongoDB, Elasticsearch y JMS, tus
+  clústeres de Kubernetes, Docker, Azure, AWS y Google Cloud, los terminales, el navegador y la propia ventana (lo que
+  tienes abierto y seleccionado, los problemas, las configuraciones de ejecución). Pide, por ejemplo, «mira por qué falla
+  el pod de pagos y qué dice su tabla». Vale para Claude Code, Antigravity, OpenCode y los modelos por API.
+  - Mirar no se pregunta. Los cambios se preguntan, y «Siempre» vale para esa conexión en esa conversación. Borrar y leer
+    contraseñas o secretos se pregunta cada vez. En el modo sin preguntas no se pregunta nada, y planificando no se cambia
+    nada. Lo que está marcado como de solo lectura en su panel tampoco se cambia.
+  - Las contraseñas de las conexiones no se dan al modelo, pero **lo que devuelven las consultas y las órdenes sí se envía al
+    proveedor del modelo**, como el código. Tenlo en cuenta con datos personales o de producción.
+  - El agente usa su propia conexión a la base de datos, aparte de la tuya. Si la contraseña no está guardada, abre tú antes
+    la conexión.
 - **Cambios**: la lista de los archivos que ha tocado la conversación, para compararlos en el editor y aceptarlos o
   deshacerlos, todos o uno a uno. Lo que cambie un comando no siempre aparece ahí: para eso está Git.
 - **Conversaciones** del proyecto: buscar, seguir, seguir en una copia, cambiar el nombre, borrar y abrir en el terminal.

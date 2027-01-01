@@ -33,12 +33,14 @@ fn describe(chat: &Chat, name: &str, input: &Value) -> (&'static str, String) {
         "WebSearch" => ("fetch", s(input, "query").into()),
         "Task" | "Agent" => ("think", s(input, "description").into()),
         "Skill" => ("other", s(input, "skill").into()),
+        n if n.starts_with("mcp__ai-ide__") => ("other", super::ide::summary(&n["mcp__ai-ide__".len()..], input)),
         _ => ("other", ["description", "title", "subject", "query", "path", "url", "name"].iter().map(|k| s(input, k)).find(|t| !t.is_empty()).unwrap_or_default().into()),
     }
 }
 
 /// The name without what only the program needs: `mcp__server__tool`.
 fn plain(name: &str) -> String {
+    if let Some(own) = name.strip_prefix("mcp__ai-ide__") { return own.into(); }
     match name.strip_prefix("mcp__").and_then(|n| n.split_once("__")) { Some((server, tool)) => format!("{server} · {tool}"), None => name.into() }
 }
 

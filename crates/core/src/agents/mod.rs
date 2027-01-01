@@ -7,6 +7,7 @@ pub mod acp;
 pub mod api;
 pub mod chat;
 pub mod claude;
+pub mod ide;
 
 use crate::{config::Config, debug::split, invalid, tools, Result};
 use serde::{Deserialize, Serialize};

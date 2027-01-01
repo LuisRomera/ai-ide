@@ -65,7 +65,10 @@ fn argv(context: &str, args: &[&str]) -> Result<Vec<String>> {
     out.extend(args.iter().map(|a| a.to_string()));
     Ok(out)
 }
-fn command(context: &str, args: &[&str]) -> Result<Command> {
+pub fn is_read_only(config: &Config, context: &str) -> bool {
+    saved(config).read_only.iter().any(|r| r == context)
+}
+pub fn command(context: &str, args: &[&str]) -> Result<Command> {
     let all = argv(context, args)?;
     let mut c = crate::command(&all[0]);
     c.args(&all[1..]);

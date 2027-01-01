@@ -165,7 +165,8 @@ pub async fn delete(hub: &Hub, agent: &str, session: &str) -> std::result::Resul
 
 /// Opens or makes the conversation, and gives its name.
 async fn enter(live: &Arc<Live>, l: &Link, start: &Start) -> std::result::Result<String, String> {
-    let here = json!({ "cwd": live.root, "mcpServers": [] });
+    let tools: Vec<Value> = live.way.iter().map(|w| json!({ "name": "ai-ide", "command": w.program, "args": w.args, "env": [{ "name": super::ide::WHERE, "value": w.url }] })).collect();
+    let here = json!({ "cwd": live.root, "mcpServers": tools });
     let (session, about) = match &start.session {
         Some(s) => {
             let mut s = s.clone();

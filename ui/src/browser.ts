@@ -667,6 +667,9 @@ export async function openBrowser(url = '', fresh = false): Promise<View | null>
   return v;
 }
 
+/** The page that was opened last, if there is one. */
+export const lastPage = () => [...views].findLast((v) => v.target && v.url && v.url !== 'about:blank') ?? null;
+
 export async function debugInBrowser() {
   const v = await openBrowser();
   if (v?.url && v.url !== 'about:blank' && !browserAttached()) await v.debug();

@@ -21,9 +21,16 @@ impl Program {
             if !v.is_empty() && v != "default" { args.extend([k.into(), v.clone()]); }
         }
         if let Some(t) = core::unseen(&live.root, "claude") { args.extend(["--append-system-prompt".into(), t]); }
+        if let Some(f) = &live.note {
+            // The IDE already asks for what it does.
+            args.extend(["--mcp-config".into(), f.to_string_lossy().into_owned(), "--allowedTools".into(), "mcp__ai-ide".into()]);
+        }
         args.extend_from_slice(how);
         let (tx, said) = unbounded_channel();
-        let run = talk(core::command("claude", &args, &live.root)?, move |s| { let _ = tx.send(s); })?;
+        let mut c = core::command("claude", &args, &live.root)?;
+        // The user may take a while to give permission.
+        c.env("MCP_TOOL_TIMEOUT", "86400000");
+        let run = talk(c, move |s| { let _ = tx.send(s); })?;
         let mut p = Self { run, said, waits: HashMap::new(), asks: HashMap::new(), n: 0 };
         p.control(json!({ "subtype": "initialize" }), Some(For::Hello));
         p.control(json!({ "subtype": "set_max_thinking_tokens", "max_thinking_tokens": null, "thinking_display": "summarized" }), None);

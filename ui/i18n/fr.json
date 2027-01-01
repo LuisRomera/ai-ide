@@ -2942,5 +2942,9 @@
  "Todavía hay algo en marcha": "Il y a encore quelque chose en cours",
  "Dejar en segundo plano": "Laisser en arrière-plan",
  "En segundo plano sigue todo. Para volver, abre AI IDE otra vez.": "En arrière-plan, tout continue. Pour revenir, ouvre à nouveau AI IDE.",
- "Detener y salir": "Tout arrêter et quitter"
+ "Detener y salir": "Tout arrêter et quitter",
+ "Borra o puede perder algo": "Löscht etwas, oder es kann etwas verloren gehen",
+ "Puede enseñar contraseñas o claves al modelo": "Kann dem Modell Passwörter oder Schlüssel zeigen",
+ "Mirar qué hay en el IDE": "Nachsehen, was die IDE hat",
+ "Ventana del IDE": "IDE-Fenster"
 }

@@ -1,6 +1,6 @@
 //! The IDE's own agent: it speaks with any model through its API, and does what the model asks for.
 
-use super::{Images, Live, Order, Start};
+use super::{ide, Hub, Images, Live, Order, Start};
 use aide_core::{
     agents::{self as core, acp::FREE, api::{self, Call, Head, May, New, Pieces, Provider, Talk}, chat::{title, Alternative, Ask, AskOption, Chat, Choice, Item, Order as Command}, claude::mine},
     config::Config,
@@ -148,8 +148,10 @@ struct Desk {
     waits: Mutex<HashMap<String, oneshot::Sender<(String, String)>>>,
     stop: Arc<AtomicBool>,
     stopped: Notify,
-    /// Only to write something: it can do nothing else.
-    plain: bool,
+    /// What gives the IDE to the model. Without it, it only writes something and can do nothing else.
+    hub: Option<Arc<Hub>>,
+    /// What it has seen, to be told after the answers.
+    seen: Mutex<Images>,
 }
 
 fn split(model: &str) -> (&str, &str) {
@@ -255,6 +257,8 @@ impl Desk {
                 results.push((c, r));
             }
             talk.answer(&results);
+            let seen = std::mem::take(&mut *self.seen.lock().unwrap_or_else(|e| e.into_inner()));
+            if !seen.is_empty() { talk.say("[What the browser shows]", &seen); }
             if self.halted() { return Ok(()); }
         }
     }
@@ -281,6 +285,18 @@ impl Desk {
             r
         };
         if let Some(b) = bad { return end(Err(b)); }
+        if let Some(hub) = self.hub.as_ref().filter(|_| call.name.starts_with("ide_")) {
+            let r = tokio::select! {
+                r = ide::call(hub, &self.live, &call.id, &call.name, &call.input) => r,
+                () = self.stopped.notified() => Err("Stopped by the user".into()),
+            };
+            return end(match r {
+                Ok(g) => { self.seen.lock().unwrap_or_else(|e| e.into_inner()).extend(g.image); Ok(g.text) }
+                // Saying no is to stop, unless there is something to do instead.
+                Err(e) if e.is_empty() => { self.stop.store(true, Ordering::Relaxed); self.stopped.notify_waiters(); Err("The user does not want this. Wait for them.".into()) }
+                Err(e) => Err(e),
+            });
+        }
         let mut said = String::new();
         match api::may(root, &self.head().mode, &talk.allowed, &call.name, &call.input) {
             May::Yes => {}
@@ -380,7 +396,7 @@ impl Desk {
         let mut params = MessageCreateParams::new(model.id.as_str(), messages, max as i64).system(talk.system.clone()).cache_control(BetaCacheControl::ephemeral());
         // Also when they cannot be used: the beginning has to be the same to be read from the cache.
         let abilities: Vec<BetaToolUnion> = api::abilities().into_iter().filter_map(|a| Some(BetaTool::new(a.name, BetaToolInputSchema::try_from(a.input).ok()?).description(a.about).eager_input_streaming(true).into())).collect();
-        if !self.plain { params = params.tools(abilities); }
+        if self.hub.is_some() { params = params.tools(abilities); }
         if model.adaptive { params = params.thinking(BetaThinkingConfigParam::from_raw(json!({ "type": "adaptive", "display": "summarized" }))); }
         let effort = self.head().effort;
         if !model.efforts.is_empty() {
@@ -513,7 +529,7 @@ impl Desk {
 pub async fn once(live: Arc<Live>, config: Arc<Config>, models: Arc<Models>, chosen: &str, system: String, text: &str) -> Out<String> {
     let (p, m) = split(chosen);
     let head = Head { provider: p.into(), model: m.into(), ..Default::default() };
-    let desk = Desk { live, config, models, head: Mutex::new(head), talk: Default::default(), waits: Default::default(), stop: Default::default(), stopped: Notify::new(), plain: true };
+    let desk = Desk { live, config, models, head: Mutex::new(head), talk: Default::default(), waits: Default::default(), stop: Default::default(), stopped: Notify::new(), hub: None, seen: Default::default() };
     if m.is_empty() { desk.choices().await; }
     let p = desk.provider()?;
     let model = desk.model(&p).await;
@@ -540,7 +556,7 @@ fn show_queue(live: &Live, queue: &[(String, Images)]) {
     live.with(|c: &mut Chat| c.meta.queued = queue.iter().map(|q| q.0.clone()).collect());
 }
 
-pub async fn run(live: Arc<Live>, config: Arc<Config>, models: Arc<Models>, start: Start, mut orders: UnboundedReceiver<Order>) {
+pub async fn run(live: Arc<Live>, hub: Arc<Hub>, start: Start, mut orders: UnboundedReceiver<Order>) {
     let (mut head, mut talk) = (Head::default(), Talk::default());
     if let Some(s) = &start.session {
         match live.with(|c| api::recall(&c.root.clone(), s, c)) { Ok((h, t)) => (head, talk) = (h, t), Err(e) => live.wrong(&e.to_string()) }
@@ -549,7 +565,7 @@ pub async fn run(live: Arc<Live>, config: Arc<Config>, models: Arc<Models>, star
     if head.model.is_empty() { let (p, m) = split(start.choice("model")); (head.provider, head.model) = (p.into(), m.into()); head.effort = start.choice("effort").into(); }
     let mode = if start.choice("mode").is_empty() { head.mode.as_str() } else { start.choice("mode") };
     head.mode = if ["acceptEdits", "plan", FREE].contains(&mode) { mode.to_string() } else { "default".into() };
-    let desk = Arc::new(Desk { live: live.clone(), config, models, head: Mutex::new(head), talk: tokio::sync::Mutex::new(talk), waits: Default::default(), stop: Default::default(), stopped: Notify::new(), plain: false });
+    let desk = Arc::new(Desk { live: live.clone(), config: hub.config.clone(), models: hub.models.clone(), head: Mutex::new(head), talk: tokio::sync::Mutex::new(talk), waits: Default::default(), stop: Default::default(), stopped: Notify::new(), hub: Some(hub), seen: Default::default() });
     desk.choices().await;
     live.state("idle");
     let mut queue: Vec<(String, Images)> = Vec::new();

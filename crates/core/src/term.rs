@@ -240,6 +240,12 @@ impl Session {
         (data, next, o.exit.filter(|_| next == o.end))
     }
 
+    /// The last `max` bytes, and the exit code once it has ended.
+    pub fn tail(&self, max: usize) -> (Vec<u8>, Option<u32>) {
+        let o = self.output.lock().unwrap();
+        (o.buf.range(o.buf.len().saturating_sub(max)..).copied().collect(), o.exit)
+    }
+
     pub fn write(&self, data: &[u8]) -> Result<()> {
         let mut w = self.writer.lock().unwrap();
         w.write_all(data)?;

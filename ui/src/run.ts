@@ -207,6 +207,16 @@ export async function run() {
   else pick(CURRENT);
 }
 
+/** For the agents: starts one by its name, and says how it has begun. */
+export async function runNamed(name: string) {
+  configs = (await api.runnable('')).project;
+  const c = configs.find((x) => x.name === name);
+  if (!c) throw new Error(`There is no configuration named ${name}`);
+  await Promise.race([start(c), wait(5000)]);
+  const out = printed(name);
+  return out ? { terminal: out.id, running: out.running, output: out.text.trim().slice(-10_000) } : 'It has no terminal. If it could not start, the IDE has told the user why';
+}
+
 export const editWithAi = () => edit(true);
 export async function edit(ask = false) {
   configs = (await api.runnable('')).project;

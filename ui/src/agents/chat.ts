@@ -244,15 +244,17 @@ export class Chat {
     const say = h('input', { placeholder: a.plan ? 'O di qué cambiar del plan' : 'O di qué hacer en su lugar', 'aria-label': 'Qué hacer en su lugar', spellcheck: 'false',
       onkeydown: (e: KeyboardEvent) => { if (e.key === 'Enter' && !e.isComposing && say.value.trim()) { e.preventDefault(); attempt(() => answer(no?.id ?? 'no', say.value.trim())); } } });
     const tool = this.talk.items.get(a.item)?.tool;
-    const title = { edit: '¿Hacer este cambio?', delete: '¿Borrar esto?', move: '¿Mover esto?', execute: '¿Ejecutar este comando?', read: '¿Leer esto?', fetch: '¿Consultar esto?' }[tool?.kind ?? ''] ?? '¿Dejar que lo haga?';
+    // What the IDE itself asks, before it does something for the agent.
+    const ours = a.id.startsWith('ide-');
+    const title = ours ? '¿Dejar que lo haga?' : { edit: '¿Hacer este cambio?', delete: '¿Borrar esto?', move: '¿Mover esto?', execute: '¿Ejecutar este comando?', read: '¿Leer esto?', fetch: '¿Consultar esto?' }[tool?.kind ?? ''] ?? '¿Dejar que lo haga?';
     const el = h('div', { class: 'agent-ask', role: 'group', 'aria-label': a.plan ? 'Plan' : title },
-      h('b', {}, a.plan ? '¿Seguir este plan?' : title), a.plan ? null : h('div', { class: tool?.kind === 'execute' ? 'agent-what mono' : 'agent-what' }, tool?.target || a.title), a.reason ? h('p', { class: 'muted' }, $s(a.reason)) : null);
+      h('b', {}, a.plan ? '¿Seguir este plan?' : title), a.plan ? null : h('div', { class: tool?.kind === 'execute' || ours ? 'agent-what mono' : 'agent-what' }, (!ours && tool?.target) || a.title), a.reason ? h('p', { class: 'muted' }, $s(a.reason)) : null);
     if (a.plan) {
       const text = h('div', { class: 'agent-text md agent-plan-text' }, a.plan);
       void import('../preview').then(({ page }) => text.replaceChildren(page(a.plan!)));
       el.append(text);
     }
-    el.append(h('div', { class: 'buttons' }, ...a.options.map((o) => h('button', { class: o === yes || (a.plan && o === a.options[0]) ? 'primary' : '', title: label(o), onclick: () => attempt(() => answer(o.id)) }, label(o)))), ...(no && (this.agent.kind !== 'acp') ? [say] : []));
+    el.append(h('div', { class: 'buttons' }, ...a.options.map((o) => h('button', { class: o === yes || (a.plan && o === a.options[0]) ? 'primary' : '', title: label(o), onclick: () => attempt(() => answer(o.id)) }, label(o)))), ...(no && (ours || this.agent.kind !== 'acp') ? [say] : []));
     return el;
   }
   private form(a: Ask, answer: (o: string, say?: string, answers?: object) => unknown) {

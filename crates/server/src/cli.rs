@@ -23,6 +23,9 @@ pub enum Command {
     /// Descarga el conector de una base de datos
     #[command(hide = true)]
     InstallDriver { driver: String, #[arg(default_value = "")] artifacts: String },
+    /// Lets an agent use the IDE that has started it
+    #[command(hide = true)]
+    AgentTools,
     /// Runs the IDE's browser, and ends it when the IDE ends
     #[command(hide = true)]
     Browser { #[arg(last = true)] argv: Vec<String> },
@@ -63,6 +66,7 @@ impl Command {
                 Ok(url) => println!("{url}"),
                 Err(_) => anyhow::bail!("El servidor no está en marcha. Arráncalo con: ai-ide serve"),
             },
+            Command::AgentTools => crate::agents::ide::bridge().await?,
             Command::Tools => {
                 for t in aide_core::tools::list() {
                     let state = if t.installed { "instalada" } else if t.on_system { "en el sistema" } else { "" };

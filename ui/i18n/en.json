@@ -2942,5 +2942,9 @@
  "Todavía hay algo en marcha": "Something is still running",
  "Dejar en segundo plano": "Keep in the background",
  "En segundo plano sigue todo. Para volver, abre AI IDE otra vez.": "In the background everything goes on. To come back, open AI IDE again.",
- "Detener y salir": "Stop and quit"
+ "Detener y salir": "Stop and quit",
+ "Borra o puede perder algo": "It deletes something, or something may be lost",
+ "Puede enseñar contraseñas o claves al modelo": "It may show passwords or keys to the model",
+ "Mirar qué hay en el IDE": "See what the IDE has",
+ "Ventana del IDE": "IDE window"
 }

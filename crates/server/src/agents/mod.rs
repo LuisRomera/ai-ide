@@ -4,14 +4,15 @@
 mod acp;
 mod api;
 mod claude;
+pub mod ide;
 mod once;
 
-use crate::{api::{blocking, Reply}, Shared};
+use crate::{api::{blocking, Reply}, App, Shared};
 use aide_core::{agents::{self as core, chat::Chat, claude::Kept}, config::Config, Error, Result};
 use axum::{extract::{ws::{Message, WebSocket}, Query, State, WebSocketUpgrade}, response::Response, Json};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::{collections::{BTreeMap, HashMap}, io::{BufRead, BufReader, Write}, path::PathBuf, process::Command, sync::{Arc, Mutex, MutexGuard}, time::{Duration, Instant}};
+use std::{collections::{BTreeMap, HashMap, HashSet}, io::{BufRead, BufReader, Write}, path::PathBuf, process::Command, sync::{Arc, Mutex, MutexGuard, OnceLock, Weak}, time::{Duration, Instant}};
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
 
 /// How long something that nobody uses is kept working.
@@ -64,6 +65,18 @@ pub struct Live {
     orders: mpsc::UnboundedSender<Order>,
     tick: Arc<watch::Sender<u64>>,
     touched: Mutex<Instant>,
+    /// What lets its agent use the IDE, and nobody else; empty for who does not need it.
+    key: String,
+    way: Option<ide::Way>,
+    /// Where that is written for Claude Code.
+    note: Option<PathBuf>,
+    /// What the IDE has asked and the user has not answered.
+    waits: Mutex<HashMap<String, oneshot::Sender<(String, String)>>>,
+    /// What does not need to be asked again in this conversation.
+    allowed: Mutex<HashSet<String>>,
+}
+impl Drop for Live {
+    fn drop(&mut self) { if let Some(f) = &self.note { let _ = std::fs::remove_file(f); } }
 }
 
 impl Live {
@@ -133,11 +146,23 @@ pub struct Hub {
     links: tokio::sync::Mutex<HashMap<String, Arc<acp::Link>>>,
     models: Arc<api::Models>,
     tick: Arc<watch::Sender<u64>>,
+    /// All the rest of the IDE, which has this one inside.
+    app: OnceLock<Weak<App>>,
+    windows: ide::Windows,
 }
 
 impl Hub {
+    pub fn belongs_to(&self, app: &Shared) {
+        let _ = self.app.set(Arc::downgrade(app));
+        // Left by one that did not have time to take them away. Only one can be in this port.
+        let old = ide::note(app, "");
+        for f in std::fs::read_dir(self.config.dir()).into_iter().flatten().flatten() {
+            if f.file_name().to_str().is_some_and(|n| n.starts_with(old.trim_end_matches(".json"))) { let _ = std::fs::remove_file(f.path()); }
+        }
+    }
+
     pub fn new(config: Config) -> Arc<Self> {
-        let hub = Arc::new(Self { config: Arc::new(config), lives: Default::default(), links: Default::default(), models: Default::default(), tick: Arc::new(watch::channel(0).0) });
+        let hub = Arc::new(Self { config: Arc::new(config), lives: Default::default(), links: Default::default(), models: Default::default(), tick: Arc::new(watch::channel(0).0), app: OnceLock::new(), windows: Default::default() });
         let weak = Arc::downgrade(&hub);
         tokio::spawn(async move {
             while let Some(hub) = { tokio::time::sleep(Duration::from_secs(30)).await; weak.upgrade() } { hub.tidy().await; }
@@ -167,7 +192,7 @@ impl Hub {
     /// One that nobody sees and nobody gives orders to.
     fn alone(&self, agent: &str, root: PathBuf) -> Arc<Live> {
         let chat = Chat::new(root.clone(), agent);
-        Arc::new(Live { id: String::new(), agent: agent.into(), root, chat: Mutex::new(chat), news: broadcast::channel(1).0, orders: mpsc::unbounded_channel().0, tick: self.tick.clone(), touched: Mutex::new(Instant::now()) })
+        Arc::new(Live { id: String::new(), agent: agent.into(), root, chat: Mutex::new(chat), news: broadcast::channel(1).0, orders: mpsc::unbounded_channel().0, tick: self.tick.clone(), touched: Mutex::new(Instant::now()), key: String::new(), way: None, note: None, waits: Mutex::default(), allowed: Mutex::default() })
     }
 
     fn open(self: &Arc<Self>, agent: String, root: PathBuf, start: Start) -> Arc<Live> {
@@ -179,14 +204,23 @@ impl Hub {
         let mut chat = Chat::new(root.clone(), &agent);
         if !["claude", "api"].contains(&agent.as_str()) { chat.meta.title = start.title.clone(); }
         if !start.fork { chat.meta.session = start.session.clone().unwrap_or_default(); }
-        let live = Arc::new(Live { id: core::new_id(), agent: agent.clone(), root, chat: Mutex::new(chat), news: broadcast::channel(4096).0, orders, tick: self.tick.clone(), touched: Mutex::new(Instant::now()) });
+        let id = core::new_id();
+        let key = aide_core::config::secret().unwrap_or_default();
+        let way = if key.is_empty() { None } else { ide::Way::new(self, &key) };
+        // In a file that only the user can read: what is in the command line can be seen by everybody.
+        let note = way.as_ref().filter(|_| agent == "claude").and_then(|w| {
+            let name = ide::note(&self.app.get()?.upgrade()?, &id);
+            let text = json!({ "mcpServers": { "ai-ide": { "type": "stdio", "command": w.program, "args": w.args, "env": { ide::WHERE: w.url } } } }).to_string();
+            self.config.write_private(&name, &text).ok().map(|()| self.config.dir().join(name))
+        });
+        let live = Arc::new(Live { id, agent: agent.clone(), root, chat: Mutex::new(chat), news: broadcast::channel(4096).0, orders, tick: self.tick.clone(), touched: Mutex::new(Instant::now()), key, way, note, waits: Mutex::default(), allowed: Mutex::default() });
         lives.insert(live.id.clone(), live.clone());
         self.tick.send_modify(|n| *n += 1);
         let (hub, l) = (self.clone(), live.clone());
         tokio::spawn(async move {
             match agent.as_str() {
                 "claude" => claude::run(l, start, rx).await,
-                "api" => api::run(l, hub.config.clone(), hub.models.clone(), start, rx).await,
+                "api" => api::run(l, hub.clone(), start, rx).await,
                 _ => acp::run(l, &hub, start, rx).await,
             }
         });
@@ -194,10 +228,13 @@ impl Hub {
     }
 
     async fn close(&self, live: &Arc<Live>) {
+        live.unanswered();
         let (tx, rx) = oneshot::channel();
         if live.orders.send(Order::Close(tx)).is_ok() {
             let _ = tokio::time::timeout(Duration::from_secs(8), rx).await;
         }
+        // Somebody may still be looking at it, and its key is of no use any more.
+        if let Some(f) = &live.note { let _ = std::fs::remove_file(f); }
         self.lives.lock().unwrap_or_else(|e| e.into_inner()).remove(&live.id);
         self.tick.send_modify(|n| *n += 1);
     }
@@ -252,6 +289,14 @@ pub async fn ask(State(app): State<Shared>, Json(q): Json<Ask>) -> Reply {
         Ask::Open { agent, root, start } => Ok(Json(json!(hub.open(agent, root, start).id))),
         Ask::Do { id, order } => {
             let live = hub.get(&id)?;
+            match &order {
+                Order::Answer { ask, option, say, .. } if live.answered(ask, option, say) => {
+                    if !say.trim().is_empty() { live.with(|c| c.say("user", say.clone())); }
+                    return Ok(Json(Value::Null));
+                }
+                Order::Stop => live.unanswered(),
+                _ => {}
+            }
             if live.orders.send(order).is_err() { return Err(Error::Conflict("Esta conversación ha terminado".into()).into()); }
             Ok(Json(Value::Null))
         }

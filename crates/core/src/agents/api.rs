@@ -37,9 +37,14 @@ impl Provider {
 
 // ---------- What the model can do ----------
 
+#[derive(Clone)]
 pub struct Ability { pub name: &'static str, pub about: &'static str, pub input: Value }
 
+/// Those of the agent itself, and those of the IDE.
 pub fn abilities() -> Vec<Ability> {
+    [own(), super::ide::abilities()].concat()
+}
+fn own() -> Vec<Ability> {
     let object = |props: Value, required: &[&str]| json!({ "type": "object", "properties": props, "required": required, "additionalProperties": false });
     let (text, number) = (|d: &str| json!({ "type": "string", "description": d }), |d: &str| json!({ "type": "integer", "description": d }));
     let path = || text("Path of the file, relative to the project root");
@@ -62,7 +67,7 @@ pub fn describe(name: &str, input: &Value) -> (&'static str, String) {
         "run_command" => ("execute", t("command")),
         "search" => ("search", t("query")),
         "list_files" => ("search", [t("path"), t("pattern")].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(" · ")),
-        _ => ("other", String::new()),
+        _ => ("other", super::ide::summary(name, input)),
     }
 }
 
@@ -74,8 +79,9 @@ pub fn check(name: &str, input: &Value) -> std::result::Result<(), String> {
         if !given.contains_key(r) { return Err(format!("Missing `{r}`")); }
     }
     for (k, v) in given.iter().filter(|(_, v)| !v.is_null()) {
-        let right = match a.input["properties"][k]["type"].as_str() { Some("string") => v.is_string(), Some("integer") => v.is_u64(), Some("boolean") => v.is_boolean(), _ => return Err(format!("There is no `{k}`")) };
+        let right = match a.input["properties"][k]["type"].as_str() { Some("string") => v.is_string(), Some("integer") => v.is_u64(), Some("boolean") => v.is_boolean(), Some("object") => v.is_object(), Some("array") => v.as_array().is_some_and(|a| a.iter().all(Value::is_string)), _ => return Err(format!("There is no `{k}`")) };
         if !right { return Err(format!("`{k}` has the wrong type")); }
+        if let Some(of) = a.input["properties"][k]["enum"].as_array() { if !of.contains(v) { return Err(format!("`{k}` has to be one of {}", json!(of))); } }
     }
     Ok(())
 }
@@ -229,6 +235,11 @@ fn run(root: &Path, command: &str, seconds: u64, stop: &AtomicBool, show: &dyn F
     if let Some(e) = python::for_terminal(root, root) { c.envs(shell::variables(&e)); }
     // Nobody is there to move through pages or to answer.
     c.envs([("PAGER", "cat"), ("GIT_PAGER", "cat"), ("GIT_TERMINAL_PROMPT", "0"), ("TERM", "dumb"), ("NO_COLOR", "1")]);
+    finish(c, seconds, stop, show)
+}
+
+/// Runs something to its end, and gives all that it writes.
+pub fn finish(c: std::process::Command, seconds: u64, stop: &AtomicBool, show: &dyn Fn(&str)) -> std::result::Result<String, String> {
     let (mut run, mut from) = cli::start_joined_with(c).map_err(|e| e.to_string())?;
     let said = Arc::new(Mutex::new(Vec::new()));
     let to = said.clone();
@@ -271,6 +282,7 @@ pub fn system(root: &Path) -> String {
         - Look at the code before you answer about it or change it, and follow its style.\n\
         - Make the changes yourself with edit_file and write_file instead of showing the code for the user to copy. Change only what the task needs.\n\
         - When you can, check your work: run the tests or the build.\n\
+        - With the tools that begin with ide_ you can use what the user has in the IDE: databases, Kubernetes, Docker, clouds, terminals and the browser. Use them instead of looking for passwords or writing your own connections.\n\
         - Some tools need the user's permission. If they say no, do not look for another way to do the same: ask what they prefer.\n\
         - Answer in the language of the user, briefly, in Markdown. Name code as `path/file.ext:line`.",
         root.display(), match std::env::consts::OS { "macos" => "macOS", "windows" => "Windows", _ => "Linux" });

@@ -373,6 +373,12 @@ public class Bridge {
         long start = System.nanoTime();
         List<Object> results = new ArrayList<>();
         s.cancelled = false;
+        // For who may only look: whatever it does is undone, and most databases do not even let it.
+        boolean looks = Boolean.TRUE.equals(r.get("looks"));
+        if (looks) {
+            try { s.connection.setReadOnly(true); } catch (SQLException e) { /* some decide it when they open */ }
+            try { s.connection.setAutoCommit(false); } catch (SQLException e) { /* without transactions */ }
+        }
         try (Statement st = s.connection.createStatement()) {
             // Without a limit, some drivers read the whole table into memory. One more row tells if there are more.
             try { st.setMaxRows(max + 1); } catch (SQLException e) { /* the loop below also stops */ }
@@ -399,6 +405,11 @@ public class Bridge {
             throw e;
         } finally {
             s.running = null;
+            if (looks) {
+                try { if (!s.connection.getAutoCommit()) s.connection.rollback(); } catch (SQLException e) { /* the same */ }
+                try { s.connection.setAutoCommit(true); } catch (SQLException e) { /* the same */ }
+                try { s.connection.setReadOnly(false); } catch (SQLException e) { /* the same */ }
+            }
         }
         Map<String, Object> o = new LinkedHashMap<>();
         o.put("results", results);

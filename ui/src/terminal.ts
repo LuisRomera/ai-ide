@@ -177,6 +177,9 @@ function activate(s: Session) {
 
 function remove(s: Session) {
   attempt(() => api.closeTerm(s.info.id));
+  drop(s);
+}
+function drop(s: Session) {
   const at = sessions.indexOf(s);
   sessions.splice(at, 1);
   s.dispose();
@@ -217,7 +220,7 @@ export function closeRun(title: string) {
   return !!old;
 }
 /** What a run has printed so far, or null if its terminal is not there. */
-export function printed(title: string): { text: string; running: boolean } | null {
+export function printed(title: string): { id: number; text: string; running: boolean } | null {
   const s = runOf(title);
   if (!s) return null;
   const b = s.term.buffer.active;
@@ -226,7 +229,7 @@ export function printed(title: string): { text: string; running: boolean } | nul
     const line = b.getLine(i);
     if (line) text += (line.isWrapped ? '' : '\n') + line.translateToString(true);
   }
-  return { text, running: s.running };
+  return { id: s.info.id, text, running: s.running };
 }
 
 /** Runs a command and gives its exit code, or null if its terminal was closed. */
@@ -244,6 +247,19 @@ export function adopt(info: TermInfo) {
   const s = add(info);
   activate(s);
   return s.finished;
+}
+
+/** One that an agent has opened: it is shown without taking the keyboard from the user. */
+export function follow(info: TermInfo) {
+  if ([...sessions, ...apart].some((s) => s.info.id === info.id)) return;
+  const typing = document.activeElement as HTMLElement | null;
+  void adopt(info);
+  typing?.focus();
+}
+/** One that is not in the server any more. */
+export function forget(id: number) {
+  const s = sessions.find((s) => s.info.id === id);
+  if (s) drop(s);
 }
 
 export function focusTerminal() {

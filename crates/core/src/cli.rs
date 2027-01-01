@@ -20,7 +20,7 @@ fn stop(child: &mut Child) {
 }
 
 /// Runs something that ends by itself, but never waits for ever.
-pub(crate) fn output(mut cmd: Command, input: Option<&str>, limit: Duration, explain: fn(&str) -> Error) -> Result<String> {
+pub fn output(mut cmd: Command, input: Option<&str>, limit: Duration, explain: fn(&str) -> Error) -> Result<String> {
     let mut child = alone(&mut cmd).envs(tools::env()).stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() }).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
     let mut stdout = child.stdout.take().expect("piped");
     let out = std::thread::spawn(move || { let mut b = Vec::new(); let _ = stdout.read_to_end(&mut b); String::from_utf8_lossy(&b).into_owned() });

@@ -122,6 +122,57 @@ pub async fn web_root(Json(s): Json<Site>) -> Reply {
     .await
 }
 
+/// One page, for who gives it orders from here.
+pub struct Page { socket: tokio_tungstenite::WebSocketStream<TcpStream>, n: u64, _user: User }
+impl Page {
+    pub async fn open(app: &Shared, id: &str) -> anyhow::Result<Self> {
+        anyhow::ensure!(id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-'), "Página desconocida");
+        let browser = app.browser.get().await.ok_or_else(|| anyhow::anyhow!("El navegador no está abierto"))?;
+        app.browser.users.fetch_add(1, Ordering::Relaxed);
+        let user = User(app.clone());
+        let tcp = TcpStream::connect(("127.0.0.1", browser.port)).await?;
+        tcp.set_nodelay(true)?;
+        let config = WebSocketConfig::default().max_message_size(Some(MAX_MESSAGE)).max_frame_size(Some(MAX_MESSAGE));
+        let (socket, _) = tokio_tungstenite::client_async_with_config(format!("ws://127.0.0.1:{}/devtools/page/{id}", browser.port), tcp, Some(config)).await?;
+        Ok(Self { socket, n: 0, _user: user })
+    }
+    async fn send(&mut self, method: &str, params: Value) -> anyhow::Result<u64> {
+        self.n += 1;
+        self.socket.send(Remote::Text(json!({ "id": self.n, "method": method, "params": params }).to_string().into())).await?;
+        Ok(self.n)
+    }
+    async fn next(&mut self) -> anyhow::Result<Value> {
+        loop {
+            match self.socket.next().await {
+                Some(Ok(Remote::Text(t))) => return Ok(serde_json::from_str(t.as_str())?),
+                Some(Ok(_)) => {}
+                Some(Err(e)) => return Err(e.into()),
+                None => anyhow::bail!("La página se ha cerrado"),
+            }
+        }
+    }
+    pub async fn ask(&mut self, method: &str, params: Value) -> anyhow::Result<Value> {
+        let id = self.send(method, params).await?;
+        let answer = async {
+            loop {
+                let mut v = self.next().await?;
+                if v["id"] == id {
+                    anyhow::ensure!(v["error"].is_null(), "{}", v["error"]["message"].as_str().unwrap_or("error"));
+                    return Ok(v["result"].take());
+                }
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(30), answer).await.map_err(|_| anyhow::anyhow!("La página no responde. Puede que tenga un aviso abierto"))?
+    }
+    /// What it tells for a while after these orders.
+    pub async fn events(&mut self, orders: &[&str], during: Duration) -> anyhow::Result<Vec<Value>> {
+        for o in orders { self.send(o, json!({})).await?; }
+        let (end, mut all) = (tokio::time::Instant::now() + during, Vec::new());
+        while let Ok(v) = tokio::time::timeout_at(end, self.next()).await { let v = v?; if v["id"].is_null() { all.push(v); } }
+        Ok(all)
+    }
+}
+
 struct User(Arc<App>);
 
 impl Drop for User {

@@ -77,6 +77,7 @@ pub async fn bind(
         desktop: Default::default(),
         addr: listener.local_addr()?,
     });
+    app.agents.belongs_to(&app);
     let router = router(app.clone());
     Ok((app, async move { axum::serve(listener, router).await }))
 }
@@ -88,9 +89,14 @@ impl App {
         format!("http://{}/?token={}", SocketAddr::new(ip, self.addr.port()), self.token)
     }
 
-    pub fn local_url(&self) -> String {
+    /// From this machine.
+    pub fn base(&self) -> String {
         let ip = if self.addr.ip().is_unspecified() { Ipv4Addr::LOCALHOST.into() } else { self.addr.ip() };
-        format!("http://{}/?token={}", SocketAddr::new(ip, self.addr.port()), self.token)
+        format!("http://{}", SocketAddr::new(ip, self.addr.port()))
+    }
+
+    pub fn local_url(&self) -> String {
+        format!("{}/?token={}", self.base(), self.token)
     }
 }
 
@@ -112,6 +118,7 @@ fn router(app: Shared) -> Router {
         .route("/ws/watch", any(sockets::watch))
         .route("/ws/agent", any(agents::follow))
         .route("/ws/agents", any(agents::lives))
+        .route("/ws/window", any(agents::ide::window))
         .route("/ws/k8s/watch", any(k8s::watch))
         .route("/ws/cloud/watch", any(cloud::watch))
         .route("/ws/cloud/logs", any(cloud::logs))
@@ -124,6 +131,8 @@ fn router(app: Shared) -> Router {
         .layer(middleware::from_fn_with_state(app.clone(), auth::require))
         .route("/login", post(auth::login))
         .route("/show/{key}", post(desktop::show))
+        // Each conversation has its own key, which is all that its agent gets.
+        .route("/mcp/{key}", post(agents::ide::serve))
         .layer(tower_http::compression::CompressionLayer::new())
         .layer(middleware::map_response(security_headers))
         .with_state(app)

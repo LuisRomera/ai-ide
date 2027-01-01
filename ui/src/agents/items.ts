@@ -82,6 +82,8 @@ const NOTES: Record<string, string> = {
 export const said = (text: string) => NOTES[text] ?? $s(text);
 
 const SIGNS: Record<string, string> = { read: 'view', edit: 'diff', delete: 'close', move: 'forward', search: 'search', execute: 'terminal', think: 'agent', fetch: 'browser', other: 'evaluate' };
+/** What the IDE lets them use, by the name of each tool. */
+const OURS: Record<string, string> = { overview: 'Mirar qué hay en el IDE', database: 'Base de datos', kubernetes: 'Kubernetes', docker: 'Docker', cloud: 'Nube', terminal: 'Terminal', browser: 'Navegador', window: 'Ventana del IDE' };
 function verb(t: Tool) {
   switch (t.kind) {
     case 'read': return 'Leer';
@@ -91,7 +93,7 @@ function verb(t: Tool) {
     case 'search': return 'Buscar';
     case 'execute': return 'Ejecutar';
     case 'fetch': return 'Consultar';
-    default: return t.name === 'AskUserQuestion' ? 'Preguntarte' : t.name === 'ExitPlanMode' ? 'Proponer un plan' : t.name;
+    default: return t.name === 'AskUserQuestion' ? 'Preguntarte' : t.name === 'ExitPlanMode' ? 'Proponer un plan' : OURS[/ide_(\w+)$/.exec(t.name)?.[1] ?? ''] ?? t.name;
   }
 }
 

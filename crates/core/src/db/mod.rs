@@ -320,6 +320,7 @@ impl Databases {
 
     /// Without a password it keeps the stored one, unless told to forget it.
     pub fn save(&self, mut c: Connection, forget: bool) -> Result<Value> {
+        self.close_apart(&c.id);
         jars(&c.driver, &c.artifacts)?;
         if c.name.trim().is_empty() || c.url.trim().is_empty() {
             return invalid("Faltan el nombre o la URL");
@@ -355,6 +356,7 @@ impl Databases {
     }
 
     pub fn remove(&self, id: &str) -> Result<()> {
+        self.close_apart(id);
         let _ = self.disconnect(id);
         let _guard = self.lock.lock().unwrap();
         let mut list = self.all()?;
@@ -442,6 +444,49 @@ impl Databases {
         bridge.ask(self.next.fetch_add(1, Ordering::Relaxed), request)
     }
 
+    /// The connection with this name or id, and its kind.
+    pub fn find(&self, name: &str) -> Result<(Connection, &'static str)> {
+        let all = self.all()?;
+        let c = all.iter().find(|c| c.id == name).or_else(|| all.iter().find(|c| c.name == name)).or_else(|| all.iter().find(|c| c.name.eq_ignore_ascii_case(name)));
+        let c = c.cloned().ok_or_else(|| Error::NotFound("la conexión".into()))?;
+        let kind = kind(&c.driver);
+        Ok((c, kind))
+    }
+
+    /// For the agents: through a connection of their own, so that they neither wait for what the
+    /// user is doing nor touch a transaction left open. `looks` lets nothing be changed, where the
+    /// database knows how to do that.
+    pub fn ask_apart(&self, c: &Connection, request: Value, looks: bool) -> Result<Value> {
+        let closed = |r: &Result<Value>| matches!(r, Err(e) if e.to_string() == "closed");
+        let send = |name: &str, looks: bool| {
+            let mut r = request.clone();
+            r["connection"] = name.into();
+            r["looks"] = looks.into();
+            self.ask(r)
+        };
+        let own = apart(&c.id);
+        let first = send(&own, looks);
+        if !closed(&first) {
+            return first;
+        }
+        let password = c.password.clone().or_else(|| (c.user.is_empty() && !c.options.contains_key("ask")).then(String::new));
+        let opened = match password {
+            Some(p) => self.open(&own, c, &p),
+            None => invalid("password"),
+        };
+        match opened {
+            Ok(_) => send(&own, looks),
+            // That of the user, if it is open: some files take only one, and some passwords are not kept.
+            Err(why) => {
+                let theirs = send(&c.id, false);
+                if closed(&theirs) { Err(why) } else { theirs }
+            }
+        }
+    }
+    pub fn close_apart(&self, id: &str) {
+        let _ = self.ask(json!({ "op": "close", "connection": apart(id) }));
+    }
+
     pub fn disconnect(&self, id: &str) -> Result<Value> {
         // Closing waits for the query in progress, so that one is stopped first.
         let _ = self.ask(json!({ "op": "cancel", "connection": id }));
@@ -454,6 +499,11 @@ impl Databases {
         let Some(bridge) = bridge else { return invalid("closed") };
         bridge.ask(self.next.fetch_add(1, Ordering::Relaxed), request)
     }
+}
+
+/// How the connection of the agents is called.
+fn apart(id: &str) -> String {
+    format!("apart-{id}")
 }
 
 /// Stands for a stored secret when talking to the interface, which never gets it back.

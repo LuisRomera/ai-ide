@@ -245,7 +245,8 @@ export function focusSearch(text: string, replace = false) {
 export const problemsPanel = h('div', { class: 'problems' });
 export const problemCount = h('span', { class: 'count' });
 
-const drawProblems = debounce(150, () => {
+/** What is wrong in each file, the worst first. */
+export function allProblems() {
   const byUri = new Map<string, monaco.editor.IMarkerData[]>();
   for (const [uri, list] of diagnostics) byUri.set(uri, list);
   for (const [uri, list] of findings) byUri.set(uri, [...(byUri.get(uri) ?? []), ...list]);
@@ -256,10 +257,13 @@ const drawProblems = debounce(150, () => {
       byUri.set(uri, [...(byUri.get(uri) ?? []), m]);
     }
   }
-  const files = [...byUri]
+  return [...byUri]
     .map(([uri, list]) => ({ uri, path: pathOf(uri), list: list.filter((m) => m.severity >= 4).sort((a, b) => b.severity - a.severity || Number(isSerious(uri, b)) - Number(isSerious(uri, a)) || a.startLineNumber - b.startLineNumber) }))
     .filter((f) => f.list.length && f.path !== null)
     .sort((a, b) => a.path!.localeCompare(b.path!));
+}
+const drawProblems = debounce(150, () => {
+  const files = allProblems();
   const total = files.reduce((n, f) => n + f.list.length, 0);
   problemCount.textContent = total ? String(total) : '';
   problemCount.classList.toggle('errors', files.some((f) => f.list[0].severity === 8));

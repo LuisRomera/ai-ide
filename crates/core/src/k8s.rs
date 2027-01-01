@@ -125,6 +125,11 @@ impl Cluster {
     }
 }
 
+/// Whether the user wants it only to look.
+pub fn is_read_only(config: &Config, c: &Cluster) -> bool {
+    saved(config).read_only.contains(c)
+}
+
 /// The contexts of every known file. One that cannot be read does not hide the others.
 pub fn contexts(config: &Config) -> Result<Value> {
     let s = saved(config);

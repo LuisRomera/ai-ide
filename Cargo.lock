@@ -75,6 +75,7 @@ dependencies = [
  "futures-util",
  "mime_guess",
  "notify",
+ "regex",
  "reqwest",
  "rust-embed",
  "serde",

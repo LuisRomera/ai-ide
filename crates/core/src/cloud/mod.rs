@@ -766,6 +766,19 @@ impl Ask {
     }
 }
 
+pub fn is_read_only(config: &Config, t: &Target) -> bool {
+    saved(config).read_only.contains(&t.key())
+}
+/// Anything that its program can do, without looking at whether it may.
+pub fn free(config: &Config, to: &Target, text: &str) -> Result<Value> {
+    let mut args = split(text.trim());
+    if args.first().is_some_and(|a| a == to.cloud.program()) { args.remove(0); }
+    if args.is_empty() { return invalid("Escribe una orden"); }
+    let tail = to.tail(config, &args, true)?;
+    args.extend(tail);
+    Ok(parsed(&cli::output(command(to.cloud, &args)?, None, CHANGE, problem)?))
+}
+
 pub fn ask(config: &Config, q: Ask) -> Result<Value> {
     let writable = |t: &Target| if saved(config).read_only.contains(&t.key()) { invalid("error|Esta cuenta está en solo lectura en el IDE.") } else { Ok(()) };
     let act_of = |t: &Target, s: &str, act: usize| -> Result<&'static Act> {
@@ -822,12 +835,7 @@ pub fn ask(config: &Config, q: Ask) -> Result<Value> {
         }
         Ask::Free { to, text } => {
             writable(&to)?;
-            let mut args = split(text.trim());
-            if args.first().is_some_and(|a| a == to.cloud.program()) { args.remove(0); }
-            if args.is_empty() { return invalid("Escribe una orden"); }
-            let tail = to.tail(config, &args, true)?;
-            args.extend(tail);
-            Ok(parsed(&cli::output(command(to.cloud, &args)?, None, CHANGE, problem)?))
+            free(config, &to, &text)
         }
         Ask::Terminal { to, what } => terminal(config, &to, what, writable, act_of),
     }

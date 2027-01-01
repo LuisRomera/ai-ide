@@ -40,6 +40,7 @@ import { adopt, focusTerminal, isRunning, openTerminal, restoreTerminals, runCom
 import * as tree from './tree';
 import { hierarchy, showUsages, usagesHooks, usagesPanel } from './usages';
 import { chooseProject, goTo, welcome } from './welcome';
+import { assist } from './assistant';
 import { answerClosing } from './closing';
 import { fileWindow, innerOf, isFull, nativeFull, offerInner, shell, solo, soloLine, toggleFull } from './windows';
 
@@ -535,7 +536,7 @@ async function openProject(root: string) {
   connectWatcher();
   await Promise.all([tree.loadTree(), refreshGit(), loadRun(project.root), ...(solo ? [openSolo(solo)] : [tabs.restoreTabs(), restoreTerminals()])]);
   shell()?.ready(window, project.root);
-  if (!solo) watchAgents();
+  if (!solo) { watchAgents(); assist(); }
   await loadOpen();
 }
 

@@ -2942,5 +2942,9 @@
  "Todavía hay algo en marcha": "Ainda há algo em execução",
  "Dejar en segundo plano": "Deixar em segundo plano",
  "En segundo plano sigue todo. Para volver, abre AI IDE otra vez.": "Em segundo plano tudo continua. Para voltar, abra o AI IDE novamente.",
- "Detener y salir": "Parar e sair"
+ "Detener y salir": "Parar e sair",
+ "Borra o puede perder algo": "Apaga algo, ou pode perder algo",
+ "Puede enseñar contraseñas o claves al modelo": "Pode mostrar senhas ou chaves ao modelo",
+ "Mirar qué hay en el IDE": "Ver o que há no IDE",
+ "Ventana del IDE": "Janela do IDE"
 }

@@ -21,7 +21,7 @@ export interface Meta {
   changes: { path: string; added: number; removed: number; created: boolean; deleted: boolean }[]; queued: string[]; note: string; sign_in: boolean;
 }
 
-export const agents = <T = null>(op: string, args: object = {}) => call<T>('POST', '/api/agents', { op, ...args });
+export const agents = <T = null>(op: string, args: object = {}, signal?: AbortSignal) => call<T>('POST', '/api/agents', { op, ...args }, signal);
 /** About a conversation that may not be open. */
 export const about = <T = null>(op: string, agent: string, args: object = {}) => agents<T>(op, { agent, root: project.root, ...args });
 

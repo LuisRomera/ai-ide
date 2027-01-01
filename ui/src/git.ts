@@ -6,9 +6,9 @@ import { activeEditor, activePath, compareTexts, compareWithFile } from './tabs'
 import { runCommand } from './terminal';
 import { locale } from './i18n';
 
-export const git: GitStatus = { repo: false, branch: '', upstream: null, ahead: 0, behind: 0, changes: [] };
+export const git: GitStatus = { repo: false, branch: '', head: '', upstream: null, ahead: 0, behind: 0, changes: [] };
 /** Set by the commit panel, which owns the status. */
-export const gitHooks = { refresh: async (): Promise<void> => {}, showLog: () => {} };
+export const gitHooks = { refresh: async (): Promise<void> => {}, showLog: () => {}, /** After each look at the repository. */ changed: [] as (() => void)[] };
 
 /** Runs something that changes the repository, then updates everything. */
 async function change(...args: string[]) {
@@ -150,6 +150,18 @@ export async function showLog(path = '') {
   limit = 200;
   gitHooks.showLog();
   await loadLog();
+}
+
+/** Shows one commit in the history, wherever it is. */
+export async function showCommitOf(hash: string) {
+  await showLog();
+  let c = commits.find((k) => k.hash === hash);
+  if (!c) {
+    const [parents, author, date, subject] = (await api.gitRun('show', '-s', '--date=format:%Y-%m-%d %H:%M', '--format=%P%x1f%an%x1f%ad%x1f%s', hash)).trim().split('\x1f');
+    c = { hash, parents: parents.split(' ').filter(Boolean), author, date, refs: '', subject };
+  }
+  await showCommit(c);
+  list.querySelector('.active')?.scrollIntoView({ block: 'center' });
 }
 
 export async function loadLog() {

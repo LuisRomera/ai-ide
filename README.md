@@ -28,6 +28,29 @@ terminales y su depuración. Clic derecho en la pestaña de un archivo, «Abrir 
 se puede pasar un proyecto entero a otra ventana. F11, o el botón junto a Ajustes, pone la ventana a
 pantalla completa.
 
+## SonarLint
+
+Busca errores, código confuso y fallos de seguridad mientras escribes, en Python, JavaScript, TypeScript, Java, PHP, Go, HTML, CSS, XML, YAML, Docker, Terraform y otros; también C y C++ si hay un `compile_commands.json`. Se instala desde la barra de estado la primera vez (unos 110 MB de descarga; necesita Java 25 o posterior, que el IDE también instala) y después descarga los analizadores que le faltan: con varios lenguajes puede ocupar unos 700 MB en disco. Los avisos salen en el código y en el panel Problemas, y con `Alt+Intro` se arreglan, se lee el porqué de la regla o se desactiva. Desde «SonarLint» en la barra de estado se eligen las reglas y se analizan los archivos con cambios de Git. No envía datos de uso. El motor es el de SonarSource, y sus textos están en inglés.
+
+## Git en el editor
+
+- Al final de la línea actual: quién la cambió, cuándo y en qué commit. Al pulsarlo se abre el commit.
+- En el margen: lo añadido, cambiado o borrado desde el último commit. Al pulsar una marca se ve lo que había y se puede deshacer solo ese trozo (`Ctrl+Alt+Z`). `Ctrl+Alt+Mayús+↓` y `↑` van de un cambio a otro.
+- En la barra de estado: commits por enviar (↑) y por traer (↓), y archivos con cambios (●).
+- Cada 15 minutos mira si hay algo nuevo en el repositorio remoto, y avisa. Nunca pide contraseñas. Se cambia o se apaga en Configuración → Editor → Git.
+- El mensaje del commit lo escribe o lo completa la IA con el botón ✦ o `Ctrl+Espacio`: Claude Code, Antigravity, OpenCode o cualquier modelo por API. Sigue el idioma y el estilo de los commits anteriores. Se le envían los cambios elegidos, salvo el contenido de archivos que suelen tener secretos (`.env`, claves, certificados…).
+
+## OpenAPI
+
+Los documentos de OpenAPI (3.0, 3.1 y 3.2) y Swagger 2.0, en YAML o JSON, se comprueban y se completan mientras escribes, incluidas las referencias `$ref`, también a otros archivos. Al lado se ve la página de la API, desde la que se prueban las operaciones: parámetros, cuerpo, archivos, autorización y respuesta, o se copian como cURL. Las peticiones salen de la máquina donde se ejecuta el IDE. «Traer el OpenAPI de un servidor…» lo descarga de una aplicación en marcha, como las de FastAPI o Spring.
+
+## Botones de los paneles
+
+Hay una barra de botones a cada lado. Arrastra un botón para cambiarlo de orden o llevarlo a la otra barra:
+su panel se abre en ese lado, o debajo del editor si el botón está en la parte de abajo. Con el botón derecho se
+puede ocultar o mover sin arrastrar, y los tres puntos muestran la lista para elegir cuáles se ven. Un panel con el
+botón oculto se sigue abriendo con su atajo o desde Ver, Paneles; ahí también se ocultan las barras enteras.
+
 ## Mover y copiar archivos
 
 En el árbol del proyecto, arrastra archivos o carpetas para moverlos (el aviso permite deshacerlo), o con Ctrl

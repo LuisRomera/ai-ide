@@ -1,9 +1,12 @@
 import * as monaco from 'monaco-editor';
 import { api, basename, Change, dirname, Hit, project } from './api';
 import { checkDisk, getDoc, pathOf, reload, saveAll, uriOf } from './docs';
-import { attempt, confirm, debounce, fileIcon, h, icon, iconButton, menuUnder, toast } from './dom';
-import { fetchAll, git, gitHooks, newBranch, pull, push, resolveWith, showLog, switchBranch } from './git';
+import { prefs } from './prefs';
+import { attempt, confirm, debounce, fileIcon, h, icon, iconButton, menu, MenuItem, menuUnder, toast } from './dom';
+import { choose, fetchAll, git, gitHooks, newBranch, pull, push, resolveWith, showLog, switchBranch } from './git';
+import { writeBar } from './message';
 import { diagnostics, onDiagnostics } from './lsp';
+import { findings, sonarMenu } from './sonar';
 import { openDiff, openFile, openUri } from './tabs';
 import { setGit } from './tree';
 
@@ -18,10 +21,10 @@ const amend = h('input', { type: 'checkbox', onchange: () => attempt(async () =>
   if (amend.checked && !message.value) message.value = (await api.gitRun('log', '-1', '--format=%B')).trim();
   drawChanges();
 }) });
-const commitForm = h('div', { class: 'commit-form' }, h('label', { class: 'check' }, amend, 'Corregir el último commit (amend)'), message, h('div', { class: 'buttons' }, commitButton, pushButton));
+const commitForm = h('div', { class: 'commit-form' }, h('label', { class: 'check' }, amend, 'Corregir el último commit (amend)'), h('div', { class: 'commit-message' }, message, writeBar(message, () => ({ paths: chosenPaths(), amend: amend.checked }))), h('div', { class: 'buttons' }, commitButton, pushButton));
 export const commitPanel = h('section', { class: 'panel' },
   h('header', {}, h('span', { class: 'panel-title' }, 'Commit'), iconButton('refresh', 'Actualizar', () => attempt(refreshGit))), changeList, commitForm);
-export const branchButton = h('button', { class: 'picker', title: 'Rama de Git', onclick: () => attempt(branchMenu) });
+export const branchButton = h('button', { class: 'picker', title: 'Rama de Git', onclick: () => attempt(() => branchMenu()) });
 
 const NAMES: Record<Change['status'], string> = { A: 'Añadido', M: 'Modificado', D: 'Borrado', R: 'Movido', '?': 'Sin seguimiento', U: 'En conflicto' };
 
@@ -31,6 +34,8 @@ export async function refreshGit() {
   const counts = `${git.ahead ? ` ↑${git.ahead}` : ''}${git.behind ? ` ↓${git.behind}` : ''}`;
   branchButton.replaceChildren(icon('branch'), h('span', { class: 'name' }, git.repo ? git.branch + counts : 'Sin Git'), icon('down'));
   commitForm.hidden = !git.repo;
+  drawGitStatus();
+  gitHooks.changed.forEach((f) => f());
   drawChanges();
 }
 
@@ -77,10 +82,12 @@ async function revert(c: Change) {
   await refreshGit();
 }
 
+const chosenPaths = () => git.changes.filter((c) => !excluded.has(c.path)).flatMap((c) => (c.from ? [c.path, c.from] : [c.path]));
+
 async function commit(andPush: boolean) {
   await saveAll();
   await refreshGit();
-  const paths = git.changes.filter((c) => !excluded.has(c.path)).flatMap((c) => (c.from ? [c.path, c.from] : [c.path]));
+  const paths = chosenPaths();
   const done = await api.gitDo<string>('commit', { paths, message: message.value, amend: amend.checked });
   message.value = '';
   amend.checked = false;
@@ -91,18 +98,60 @@ async function commit(andPush: boolean) {
 
 gitHooks.refresh = refreshGit;
 
-async function branchMenu() {
-  if (!git.repo) return menuUnder(branchButton, [{ label: 'Crear repositorio Git', run: async () => { await api.gitDo('init'); await refreshGit(); } }]);
-  const branches = await api.gitDo<string[]>('branches');
-  menuUnder(branchButton, [
-    { label: 'Traer cambios (pull)', run: pull },
-    { label: 'Enviar cambios (push)', run: push },
+async function branchMenu(anchor: HTMLElement = branchButton) {
+  const show = (items: (MenuItem | null)[]) => { const r = anchor.getBoundingClientRect(); menu(r.left, anchor === branchButton ? r.bottom + 4 : r.top - 4, items); };
+  if (!git.repo) return show([{ label: 'Crear repositorio Git', run: async () => { await api.gitDo('init'); await refreshGit(); } }]);
+  const rows = (await api.gitRun('for-each-ref', '--sort=-committerdate', '--format=%(refname:short)%09%(upstream:track,nobracket)', 'refs/heads')).split('\n').filter(Boolean).map((l) => l.split('\t'));
+  const track = (t: string) => t.replace(/ahead (\d+)/, '↑$1').replace(/behind (\d+)/, '↓$1').replace(',', '').replace('gone', 'sin remota');
+  show([
+    { label: 'Traer cambios (pull)', key: git.behind ? `↓${git.behind}` : undefined, run: pull },
+    { label: 'Enviar cambios (push)', key: git.ahead ? `↑${git.ahead}` : undefined, run: push },
     { label: 'Actualizar ramas remotas (fetch)', run: fetchAll },
     { label: 'Historial', run: () => showLog() },
-    { label: 'Nueva rama…', run: () => newBranch() },
-    ...(branches.length ? [null] : []),
-    ...branches.slice(0, 30).map((b) => ({ label: b, key: b === git.branch ? 'actual' : undefined, run: () => (b === git.branch ? undefined : switchBranch(b)) })),
+    { label: 'Nueva rama…', run: () => newBranch() }, { label: 'Cambiar a una rama remota…', run: remoteBranch },
+    ...(rows.length ? [null] : []),
+    ...rows.slice(0, 30).map(([b, t]) => ({ label: b, checked: b === git.branch, key: track(t ?? '') || undefined, run: () => (b === git.branch ? undefined : switchBranch(b)) })),
   ]);
+}
+async function remoteBranch() {
+  const all = (await api.gitRun('for-each-ref', '--sort=-committerdate', '--format=%(refname)', 'refs/remotes')).split('\n').map((r) => r.slice('refs/remotes/'.length)).filter((r) => r && !r.endsWith('/HEAD'));
+  const b = await choose('Cambiar a una rama remota', 'Se crea aquí una rama que la sigue', all, 'Cambiar');
+  if (b) await switchBranch(b.slice(b.indexOf('/') + 1));
+}
+
+/** In the status bar: where the branch is with respect to the remote one, and how much there is to commit. */
+export const gitStatus = h('button', { hidden: true, onclick: () => attempt(() => branchMenu(gitStatus)) });
+let fetchError = '';
+function drawGitStatus() {
+  gitStatus.hidden = !git.repo;
+  const parts = [git.ahead ? `↑${git.ahead}` : '', git.behind ? `↓${git.behind}` : '', git.changes.length ? `●${git.changes.length}` : ''].filter(Boolean);
+  gitStatus.textContent = parts.length ? `Git ${parts.join(' ')}` : 'Git ✓';
+  gitStatus.title = [
+    git.upstream ? (git.ahead || git.behind ? `${git.ahead} commits sin enviar y ${git.behind} sin traer de ${git.upstream}` : `Al día con ${git.upstream}`) : 'La rama no está en ningún repositorio remoto',
+    git.changes.length ? `${git.changes.length} archivos con cambios sin commit` : 'Sin cambios pendientes de commit', ...(fetchError ? [`No se ha podido mirar si hay algo nuevo: ${fetchError}`] : []),
+  ].join('\n');
+}
+
+// ---------- What is new in the remote ----------
+
+let told = 0;
+/** Git is asked now and then. Several windows do not ask twice: the server looks at when it was last done. */
+async function lookRemote() {
+  if (!prefs.gitFetch || !git.repo || !git.upstream || document.hidden) return;
+  try {
+    const done = await api.gitDo<boolean>('fetch', { minutes: prefs.gitFetch });
+    fetchError = '';
+    if (done) await refreshGit();
+  } catch (e) { fetchError = (e as Error).message.split('\n')[0]; drawGitStatus(); }
+}
+gitHooks.changed.push(() => {
+  if (prefs.gitFetch && git.behind > told) toast(git.behind === 1 ? `Hay un commit nuevo en ${git.upstream}.` : `Hay ${git.behind} commits nuevos en ${git.upstream}.`, 'info', { label: 'Traer', run: pull });
+  told = git.behind;
+});
+export function watchRemote() {
+  setTimeout(() => void lookRemote(), 4000);
+  setInterval(() => void lookRemote(), 60_000);
+  document.addEventListener('visibilitychange', () => void lookRemote());
 }
 
 // ---------- Find in files ----------
@@ -196,9 +245,10 @@ export const problemCount = h('span', { class: 'count' });
 const drawProblems = debounce(150, () => {
   const byUri = new Map<string, monaco.editor.IMarkerData[]>();
   for (const [uri, list] of diagnostics) byUri.set(uri, list);
+  for (const [uri, list] of findings) byUri.set(uri, [...(byUri.get(uri) ?? []), ...list]);
   // Built-in checkers (JSON, CSS, TypeScript) only report on open files.
   for (const m of monaco.editor.getModelMarkers({})) {
-    if (m.owner !== 'lsp' && m.resource.scheme === 'file') {
+    if (m.owner !== 'lsp' && m.owner !== 'sonarlint' && m.resource.scheme === 'file') {
       const uri = m.resource.toString();
       byUri.set(uri, [...(byUri.get(uri) ?? []), m]);
     }
@@ -213,8 +263,8 @@ const drawProblems = debounce(150, () => {
   if (!total) return problemsPanel.replaceChildren(h('p', { class: 'hint' }, 'No se han detectado problemas.'));
   problemsPanel.replaceChildren(...files.slice(0, 200).map((f) => h('details', { open: true },
     h('summary', {}, fileIcon(f.path!), h('span', { class: 'name' }, basename(f.path!)), h('span', { class: 'dir' }, dirname(f.path!)), h('span', { class: 'count' }, String(f.list.length))),
-    ...f.list.slice(0, 200).map((m) => h('button', { class: `hit severity-${m.severity}`, onclick: () => attempt(() => openUri(f.uri, m)) },
-      h('span', { class: 'line' }, String(m.startLineNumber)), h('span', { class: 'text' }, m.message.split('\n')[0]))))));
+    ...f.list.slice(0, 200).map((m) => h('button', { class: `hit severity-${m.severity}`, onclick: () => attempt(() => openUri(f.uri, m)), oncontextmenu: (e: MouseEvent) => { if (m.source === 'SonarLint') { e.preventDefault(); menu(e.clientX, e.clientY, sonarMenu(String(m.code))); } } },
+      h('span', { class: 'line' }, String(m.startLineNumber)), h('span', { class: 'text' }, m.message.split('\n')[0]), m.source === 'SonarLint' ? h('span', { class: 'rule-code' }, `SonarLint ${m.code}`) : null)))));
 });
 onDiagnostics.push(drawProblems);
 monaco.editor.onDidChangeMarkers(drawProblems);

@@ -4,6 +4,7 @@
 mod acp;
 mod api;
 mod claude;
+mod once;
 
 use crate::{api::{blocking, Reply}, Shared};
 use aide_core::{agents::{self as core, chat::Chat, claude::Kept}, config::Config, Error, Result};
@@ -155,6 +156,12 @@ impl Hub {
         self.lives.lock().unwrap_or_else(|e| e.into_inner()).get(id).cloned().ok_or_else(|| Error::NotFound(id.into()))
     }
 
+    /// One that nobody sees and nobody gives orders to.
+    fn alone(&self, agent: &str, root: PathBuf) -> Arc<Live> {
+        let chat = Chat::new(root.clone(), agent);
+        Arc::new(Live { id: String::new(), agent: agent.into(), root, chat: Mutex::new(chat), news: broadcast::channel(1).0, orders: mpsc::unbounded_channel().0, tick: self.tick.clone(), touched: Mutex::new(Instant::now()) })
+    }
+
     fn open(self: &Arc<Self>, agent: String, root: PathBuf, start: Start) -> Arc<Live> {
         let mut lives = self.lives.lock().unwrap_or_else(|e| e.into_inner());
         if let (Some(s), false) = (&start.session, start.fork) {
@@ -212,6 +219,8 @@ pub enum Ask {
     SaveCustom { custom: core::Custom },
     Forget { id: String },
     Models { provider: core::api::Provider },
+    /// The message for a commit of these files, or how the one that has been begun goes on.
+    Message { agent: String, root: PathBuf, #[serde(default)] model: String, paths: Vec<String>, #[serde(default)] amend: bool, #[serde(default)] begun: String, #[serde(default)] hint: String, #[serde(default)] language: String },
 }
 
 pub async fn ask(State(app): State<Shared>, Json(q): Json<Ask>) -> Reply {
@@ -295,6 +304,13 @@ pub async fn ask(State(app): State<Shared>, Json(q): Json<Ask>) -> Reply {
             hub.models.forget();
             core::save(&config, &s)
         }).await,
+        Ask::Message { agent, root, model, paths, amend, begun, hint, language } => {
+            let r = root.clone();
+            let (diff, log) = tokio::task::spawn_blocking(move || aide_core::git::describe(&r, &paths, amend)).await.map_err(|e| Error::Invalid(e.to_string()))??;
+            let text = once::message(&diff, &log, &begun, &hint, &language);
+            let said = once::ask(&hub, &agent, root, &model, text).await.map_err(Error::Invalid)?;
+            Ok(Json(json!(once::clean(&said, &begun))))
+        }
         Ask::Models { mut provider } => {
             if provider.key == SAME { provider.key = core::saved(&config).providers.into_iter().find(|p| p.id == provider.id).map(|p| p.key).unwrap_or_default(); }
             Ok(Json(json!(api::models(&provider).await.map_err(Error::Invalid)?)))

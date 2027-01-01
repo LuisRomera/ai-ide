@@ -2,12 +2,14 @@
 
 use crate::{invalid, resolve, Error, Result};
 use serde::Serialize;
-use std::path::Path;
+use std::{io::Write, path::Path, time::Duration};
 
 #[derive(Debug, Default, Serialize)]
 pub struct Status {
     pub repo: bool,
     pub branch: String,
+    /// The commit where it is; empty before the first one.
+    pub head: String,
     pub upstream: Option<String>,
     pub ahead: u32,
     pub behind: u32,
@@ -24,8 +26,12 @@ pub struct Change {
 }
 
 fn git(root: &Path, args: &[&str]) -> Result<String> {
-    let out = crate::command("git")
-        .arg("-C")
+    answer(command(root, args).stdin(std::process::Stdio::null()).output())
+}
+
+fn command(root: &Path, args: &[&str]) -> std::process::Command {
+    let mut c = crate::command("git");
+    c.arg("-C")
         .arg(root)
         .args(["-c", "core.quotepath=off"])
         .args(args)
@@ -34,10 +40,12 @@ fn git(root: &Path, args: &[&str]) -> Result<String> {
         .env("GIT_LITERAL_PATHSPECS", "1")
         // Accept the proposed message instead of waiting for an editor nobody can see.
         .env("GIT_EDITOR", if cfg!(windows) { "cmd /c rem" } else { "true" })
-        .env("GIT_MERGE_AUTOEDIT", "no")
-        .stdin(std::process::Stdio::null())
-        .output()
-        .map_err(|e| Error::Invalid(format!("No se pudo ejecutar git: {e}")))?;
+        .env("GIT_MERGE_AUTOEDIT", "no");
+    c
+}
+
+fn answer(out: std::io::Result<std::process::Output>) -> Result<String> {
+    let out = out.map_err(|e| Error::Invalid(format!("No se pudo ejecutar git: {e}")))?;
     if !out.status.success() {
         let err = String::from_utf8_lossy(&out.stderr);
         let text = if err.trim().is_empty() { String::from_utf8_lossy(&out.stdout) } else { err };
@@ -50,7 +58,8 @@ pub fn status(root: &Path) -> Result<Status> {
     // Git reports paths from the top of the repository; the project may be a subfolder.
     let Ok(prefix) = git(root, &["rev-parse", "--show-prefix"]) else { return Ok(Status::default()) };
     let raw = git(root, &["status", "--porcelain=v1", "-z", "--branch", "--untracked-files=all", "--", "."])?;
-    Ok(parse_status(&raw, prefix.trim_end_matches('\n')))
+    let head = git(root, &["rev-parse", "--verify", "--quiet", "HEAD"]).unwrap_or_default().trim().to_owned();
+    Ok(Status { head, ..parse_status(&raw, prefix.trim_end_matches('\n')) })
 }
 
 fn parse_status(raw: &str, prefix: &str) -> Status {
@@ -93,6 +102,126 @@ fn parse_status(raw: &str, prefix: &str) -> Status {
 pub fn original(root: &Path, rel: &str) -> Result<String> {
     resolve(root, rel)?;
     Ok(git(root, &["show", &format!("HEAD:./{rel}")]).unwrap_or_default())
+}
+
+/// Who wrote a line, when and in which commit.
+#[derive(Debug, Default, PartialEq, Serialize)]
+pub struct Blame {
+    /// Empty if it is not in any commit yet.
+    pub hash: String,
+    pub author: String,
+    pub time: i64,
+    pub subject: String,
+}
+
+/// With the text that is being written, if it is not the one of the disk.
+pub fn blame(root: &Path, rel: &str, line: u32, text: Option<&str>) -> Result<Blame> {
+    resolve(root, rel)?;
+    let range = format!("{line},{line}");
+    let mut args = vec!["blame", "--porcelain", "-L", &range];
+    if text.is_some() { args.extend(["--contents", "-"]); }
+    args.extend(["--", rel]);
+    let mut c = command(root, &args);
+    c.stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped());
+    let mut child = c.spawn()?;
+    let mut stdin = child.stdin.take();
+    let out = std::thread::scope(|s| {
+        s.spawn(move || if let (Some(w), Some(t)) = (stdin.as_mut(), text) { let _ = w.write_all(t.as_bytes()); });
+        child.wait_with_output()
+    });
+    Ok(parse_blame(&answer(out)?))
+}
+
+fn parse_blame(raw: &str) -> Blame {
+    let mut lines = raw.lines();
+    let hash = lines.next().and_then(|l| l.split(' ').next()).unwrap_or_default();
+    let mut b = Blame { hash: if hash.bytes().all(|b| b == b'0') { String::new() } else { hash.into() }, ..Default::default() };
+    for l in lines.take_while(|l| !l.starts_with('\t')) {
+        match l.split_once(' ') {
+            Some(("author", v)) => b.author = v.into(),
+            Some(("author-time", v)) => b.time = v.parse().unwrap_or(0),
+            Some(("summary", v)) => b.subject = v.into(),
+            _ => {}
+        }
+    }
+    b
+}
+
+/// Asks the remote what is new, unless it was asked less than these minutes ago, here or in a
+/// terminal. It never asks for a password. Says whether it did it.
+pub fn fetch(root: &Path, minutes: u64) -> Result<bool> {
+    if git(root, &["remote"])?.trim().is_empty() {
+        return Ok(false);
+    }
+    let last = root.join(git(root, &["rev-parse", "--git-path", "FETCH_HEAD"])?.trim());
+    let age = last.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok());
+    if age.is_some_and(|a| a < Duration::from_secs(minutes * 60)) {
+        return Ok(false);
+    }
+    let mut c = command(root, &["fetch", "--quiet"]);
+    c.env("GIT_ASKPASS", "true").env("SSH_ASKPASS_REQUIRE", "never").env("GCM_INTERACTIVE", "never");
+    if std::env::var_os("GIT_SSH_COMMAND").is_none() && git(root, &["config", "core.sshCommand"]).is_err() {
+        c.env("GIT_SSH_COMMAND", "ssh -o BatchMode=yes -o ConnectTimeout=15");
+    }
+    answer(c.stdin(std::process::Stdio::null()).output())?;
+    Ok(true)
+}
+
+/// Of these, only the name is told.
+fn is_secret(path: &str) -> bool {
+    let name = path.rsplit('/').next().unwrap_or(path).to_lowercase();
+    let end = name.rsplit_once('.').map_or("", |n| n.1);
+    (name.starts_with(".env") && !name.ends_with(".example")) || name.starts_with("id_") || name.starts_with("credentials") || name.starts_with("secret") || [".npmrc", ".pypirc", ".netrc", ".git-credentials"].contains(&name.as_str())
+        || ["pem", "key", "p12", "pfx", "jks", "keystore", "tfstate", "tfvars"].contains(&end)
+}
+/// What programs write, where there is nothing to tell.
+fn is_made(path: &str) -> bool {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    name.ends_with(".lock") || name.ends_with(".min.js") || name.ends_with(".map") || name.ends_with(".svg") || ["package-lock.json", "pnpm-lock.yaml", "go.sum"].contains(&name)
+}
+fn cut(text: &str, most: usize) -> String {
+    match text.char_indices().nth(most) { Some((at, _)) => format!("{}\n[…]", &text[..at]), None => text.to_owned() }
+}
+
+/// What would be committed, for somebody who has to write the message: the changes, and how the last messages were.
+pub fn describe(root: &Path, paths: &[String], amend: bool) -> Result<(String, String)> {
+    for p in paths {
+        resolve(root, p)?;
+    }
+    const EMPTY: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
+    let base = if amend { "HEAD~1" } else { "HEAD" };
+    let base = if git(root, &["rev-parse", "--verify", "--quiet", base]).is_ok() { base } else { EMPTY };
+    let mut all: Vec<String> = paths.to_vec();
+    if amend {
+        all.extend(git(root, &["diff-tree", "-r", "--root", "--no-commit-id", "--name-only", "--relative", "HEAD"])?.lines().map(str::to_owned));
+        all.sort();
+        all.dedup();
+    }
+    // The same room for each one, so that a big file does not hide the others.
+    let room = (60_000 / all.len().max(1)).clamp(600, 16_000);
+    let mut out = String::new();
+    for p in &all {
+        if out.len() > 70_000 {
+            out += &format!("{p}: changed\n");
+            continue;
+        }
+        if is_secret(p) || is_made(p) {
+            out += &format!("{p}: changed (content not shown)\n");
+            continue;
+        }
+        let known = git(root, &["ls-files", "--error-unmatch", "--", p]).is_ok() || git(root, &["cat-file", "-e", &format!("{base}:./{p}")]).is_ok();
+        let text = if known {
+            git(root, &["diff", "--no-color", "--no-ext-diff", "--relative", base, "--", p])?
+        } else {
+            let bytes = std::fs::read(root.join(p)).unwrap_or_default();
+            if bytes.contains(&0) { format!("{p}: new binary file\n") } else { format!("{p}: new file\n{}\n", String::from_utf8_lossy(&bytes)) }
+        };
+        out += &cut(&text, room);
+        out.push('\n');
+    }
+    let log = git(root, &["log", "-12", "--no-merges", "--format=%B%x00"]).unwrap_or_default();
+    let log: Vec<String> = log.split('\0').map(str::trim).filter(|m| !m.is_empty()).map(|m| cut(m, 500)).collect();
+    Ok((out, log.join("\n---\n")))
 }
 
 /// Commits exactly these paths, leaving anything else that was staged as it was.
@@ -157,6 +286,33 @@ pub fn init(root: &Path) -> Result<()> {
 mod tests {
     use super::*;
     use std::fs;
+
+    #[test]
+    fn blames_and_describes() {
+        let b = parse_blame("0123abcd 1 1 1\nauthor Ana Ruiz\nauthor-time 1700000000\nsummary Uno\nfilename a\n\tauthor otro\n");
+        assert_eq!(b, Blame { hash: "0123abcd".into(), author: "Ana Ruiz".into(), time: 1_700_000_000, subject: "Uno".into() });
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let set = |a: &[&str]| git(root, a).unwrap();
+        set(&["init", "-q"]);
+        set(&["config", "user.name", "t"]);
+        set(&["config", "user.email", "t@example.com"]);
+        fs::write(root.join("a.txt"), "uno\ndos\n").unwrap();
+        fs::write(root.join(".env"), "CLAVE=1234\n").unwrap();
+        let all = ["a.txt".to_owned(), ".env".to_owned()];
+        // Before the first commit.
+        let (diff, log) = describe(root, &all, false).unwrap();
+        assert!(diff.contains("dos") && diff.contains(".env") && !diff.contains("1234") && log.is_empty(), "{diff}");
+        commit(root, &all, "Primero", false).unwrap();
+        fs::write(root.join("a.txt"), "uno\ntres\n").unwrap();
+        let (diff, log) = describe(root, &all[..1], false).unwrap();
+        assert!(diff.contains("-dos\n+tres") && log == "Primero", "{diff}");
+        assert!(describe(root, &[], true).unwrap().0.contains("+uno"));
+        assert_eq!(blame(root, "a.txt", 1, None).unwrap().subject, "Primero");
+        assert_eq!(blame(root, "a.txt", 2, None).unwrap().hash, "");
+        assert_eq!(blame(root, "a.txt", 2, Some("nuevo\nuno\n")).unwrap().subject, "Primero");
+        assert!(!fetch(root, 15).unwrap());
+    }
 
     #[test]
     fn parses_branch_and_changes() {

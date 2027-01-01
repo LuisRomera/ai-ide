@@ -90,7 +90,8 @@ export async function colour(pre: HTMLElement) {
   const key = `${id}\n${text}`;
   let html = coloured.get(key);
   if (html === undefined) {
-    html = await monaco.editor.colorize(text, id, {});
+    // What is copied from it has to have spaces as they are written.
+    html = (await monaco.editor.colorize(text, id, {})).replace(/&#160;|&nbsp;|\u00a0/g, ' ');
     if (coloured.size > 300) coloured.clear();
     coloured.set(key, html);
   }

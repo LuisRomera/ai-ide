@@ -130,6 +130,7 @@ const USAGES = 'ai-ide.usages';
 monaco.editor.registerCommand(USAGES, (_, uri: string, at: monaco.IPosition) => hooks.usages(uri, at));
 
 /** Applies an edit to files whether or not they are open, then saves them. */
+export const applyLspEdit = (edit: Json) => applyEdit(edit);
 async function applyEdit(edit: Json) {
   const we = await toEdit({ ...edit, documentChanges: edit.documentChanges?.filter((c: Json) => !c.kind) });
   const byUri = Map.groupBy(we.edits as monaco.languages.IWorkspaceTextEdit[], (e) => e.resource.toString());

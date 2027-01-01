@@ -49,8 +49,19 @@ kbd { font: inherit; font-size: 12px; color: var(--muted); white-space: nowrap }
 .run-bar .run .icon { fill: currentColor }
 .run-bar .stop:not(:disabled) { color: var(--error) }
 .run-bar .stop .icon { fill: currentColor }
-.body { flex: 1; display: flex; min-height: 0 }
-.strip { width: 40px; flex: none; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 6px 0; border-right: 1px solid var(--border); overflow-y: auto; scrollbar-width: none }
+.body { flex: 1; display: flex; min-height: 0; position: relative }
+.strip { width: 40px; flex: none; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 6px 0; background: var(--panel); overflow-y: auto; scrollbar-width: none }
+.strip.at-left { border-right: 1px solid var(--border) }
+.strip.at-right { border-left: 1px solid var(--border) }
+.strip-group { display: flex; flex-direction: column; align-items: center; gap: 4px; flex: none }
+.strip.empty, .bare .strip { display: none }
+/* Where to leave a button when there are none on that side yet. */
+.moving-button .strip.empty { display: flex; position: absolute; inset: 0 0 0 auto; z-index: 6; background: var(--selected) }
+.moving-button .strip.at-left.empty { inset: 0 auto 0 0 }
+.moving-button, .moving-button * { cursor: grabbing !important; user-select: none }
+.strip .moved { opacity: .3 }
+.strip-mark { width: 30px; height: 2px; margin: -3px 0; border-radius: 1px; background: var(--accent); flex: none }
+.strip-ghost { position: fixed; left: 0; top: 0; z-index: 300; width: 30px; height: 30px; display: grid; place-items: center; border-radius: 6px; background: var(--accent); color: var(--accent-text, #fff); opacity: .9; pointer-events: none; box-shadow: 0 4px 12px #0006 }
 .strip .icon-button { width: 30px; height: 30px; flex: none; color: var(--muted) }
 .strip .icon-button[aria-pressed='true'] { background: var(--accent); color: var(--accent-text, #fff) }
 .strip .count { position: absolute; right: -4px; top: -3px; font-size: 10px; line-height: 14px; min-width: 14px; border-radius: 7px; padding: 0 3px; background: var(--warning); color: var(--bg) }
@@ -133,6 +144,12 @@ mark { background: var(--mark); color: inherit; border-radius: 2px }
 .empty kbd { font-size: 14px; color: var(--git-modified) }
 
 .bottom { flex: none; display: flex; min-height: 0; background: var(--bg) }
+/* What is made for the wide space below, at a side, and the other way round. */
+.bottom > .panel { background: var(--panel) }
+.side .debug-columns { grid-template-columns: 1fr; grid-template-rows: 1fr 2fr 2fr }
+.side .debug-columns > section { border-left: 0; border-top: 1px solid var(--border) }
+.side .log-body { grid-template-columns: 1fr; grid-template-rows: 3fr 2fr }
+.side .log-bar, .side .debug-tools { flex-wrap: wrap }
 .terminals { flex: 1; min-width: 0; display: flex; flex-direction: column }
 .tab-bar { display: flex; align-items: center; border-bottom: 1px solid var(--border); background: var(--panel); padding-right: 6px }
 .term-bodies { flex: 1; min-height: 0; position: relative }
@@ -204,6 +221,20 @@ dialog.palette { padding: 0; width: min(620px, 94vw); margin-top: 12vh; max-heig
 .toast { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; padding: 10px 10px 10px 14px; background: var(--menu); border: 1px solid var(--input-border); border-left: 3px solid var(--accent); border-radius: 6px; box-shadow: 0 6px 20px #0005; overflow-wrap: anywhere }
 .toast.error { border-left-color: var(--error); color: var(--text) }
 .strip .icon { color: inherit }
+.blame-note { color: var(--muted); opacity: .75; font-style: italic; cursor: pointer }
+.git-mark { width: 4px !important; margin-left: 3px; cursor: pointer; border-radius: 1px } .git-mark:hover { width: 7px !important }
+.git-mark.added { background: var(--git-added) } .git-mark.changed { background: var(--git-modified) }
+.git-mark.deleted { background: none !important; border: 4px solid transparent; border-left: 6px solid var(--git-deleted); border-right: 0; height: 0 !important; width: 0 !important; margin-top: 15px } .git-mark.deleted.first { margin-top: -4px }
+.git-peek { z-index: 30; min-width: 320px; max-width: 760px; background: var(--panel); border: 1px solid var(--border); border-radius: 6px; box-shadow: 0 6px 22px #0006 }
+.git-peek .buttons { display: flex; align-items: center; gap: 2px; padding: 3px 6px } .git-peek .muted { flex: 1; padding-left: 6px; font-size: 12px }
+.git-was { max-height: 260px; overflow: auto; white-space: pre; padding: 6px 10px; border-top: 1px solid var(--border); background: color-mix(in srgb, var(--git-deleted) 12%, transparent) }
+.commit-message { position: relative } .commit-message textarea { padding-right: 30px; min-height: 64px }
+.write-bar { position: absolute; top: 3px; right: 3px; display: flex; flex-direction: column } .write-bar.busy button:first-child { color: var(--accent); animation: pulse 1s infinite alternate } @keyframes pulse { to { opacity: .35 } }
+.rule-code { margin-left: auto; padding-left: 12px; color: var(--muted); font-size: 11px; white-space: nowrap }
+.rule-text { line-height: 1.55 } .rule-text pre { background: var(--bg); padding: 10px 12px; border-radius: 6px; overflow: auto } .rule-text code, .rule-text pre { font-family: 'JetBrains Mono Variable', monospace; font-size: 12px } .rule-text table { border-collapse: collapse } .rule-text td, .rule-text th { border: 1px solid var(--border); padding: 4px 8px }
+.rules-bar { display: flex; gap: 16px; align-items: center } .rules-bar input[type=search] { flex: 1 }
+.rules { height: 52vh; overflow: auto } .rules summary { padding: 6px 0; cursor: pointer; font-weight: 600 } .rules summary .count { margin-left: 8px; color: var(--muted); font-weight: 400 }
+.rule { display: flex; align-items: center; gap: 8px; padding: 2px 0 2px 16px } .rule .link { border: 0; background: none; padding: 0; text-align: left; flex: 1; min-width: 0 } .rule .link:hover { text-decoration: underline }
 
 /* Menus */
 .menu-row { height: 28px; flex: none; display: flex; align-items: center; padding: 0 6px; border-bottom: 1px solid var(--border) }
@@ -211,7 +242,7 @@ dialog.palette { padding: 0; width: min(620px, 94vw); margin-top: 12vh; max-heig
 .menubar button { border: 0; padding: 3px 9px }
 .menubar button[aria-expanded='true'] { background: var(--selected) }
 .menu button { justify-content: flex-start; gap: 6px; align-items: center }
-.menu .check { width: 14px; flex: none }
+.menu .check { width: 14px; flex: none; font-size: 11px; line-height: 16px }
 .menu .label { flex: 1 }
 .menu kbd { margin-left: 24px }
 .menu button:disabled:hover { background: none }
@@ -531,3 +562,23 @@ dialog.k8s-review { width: min(1200px, 96vw) } .k8s-diff { height: 60vh; border:
 .agent-details { max-height: 50%; overflow: auto; padding: 8px 12px 10px; display: flex; flex-direction: column; gap: 5px; font-size: 12px } .agent-details p { margin: 0 } .agent-details > b { margin-top: 8px } .agent-row { display: flex; gap: 10px; align-items: center } .agent-row .name { flex: 1 } .agent-bar { height: 5px; border-radius: 3px; background: var(--border); overflow: hidden; flex: none } .agent-bar i { display: block; height: 100%; background: var(--accent) } .agent-bar.high i { background: var(--warning) } .agent-details > button { align-self: flex-start; margin-top: 6px }
 .agent-models { height: 46vh; overflow: auto; margin-top: 8px } .agent-models button { display: flex; gap: 10px; width: 100%; border: 0; text-align: left; padding: 5px 8px } .agent-models .name { flex: 1 } .agent-models small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 50% } .agent-models button[aria-selected='true'] { background: var(--selected) }
 .agent-manage h3 { margin: 14px 0 6px; font-size: 13px } .agent-manage h3:first-child { margin-top: 0 } .agent-manage-row { display: flex; align-items: center; gap: 6px; padding: 3px 0 } .agent-manage-row > div { flex: 1; min-width: 0; display: flex; flex-direction: column } .agent-manage-row .muted { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px }
+
+.api { max-width: 980px; margin: 0 auto; padding: 18px 22px 40px; font-size: 13px; user-select: text }
+.api h1 { font-size: 22px; margin: 0 0 6px } .api h2 { font-size: 16px; margin: 0 } .api h3 { font-size: 13px; margin: 14px 0 6px; display: flex; align-items: center; gap: 8px }
+.api-version { font-size: 12px; font-weight: 400; margin-left: 10px; padding: 2px 7px; border-radius: 10px; background: var(--hover); color: var(--muted); vertical-align: middle }
+.api .api-text { padding: 0; margin: 2px 0; max-width: none; font-size: 13px; line-height: 1.5 } .api-text > :last-child { margin-bottom: 0 } .api .api-text > h1 { font-size: 16px }
+.api-bar { display: flex; gap: 10px; align-items: end; margin: 12px 0; position: sticky; top: 0; z-index: 2; background: var(--bg); padding: 6px 0 } .api-bar label { flex: 2; margin: 0 } .api-bar input { width: 100% } .api-bar > input { flex: 1 }
+.api summary { cursor: pointer; display: flex; align-items: center; gap: 8px; padding: 6px 8px; list-style: none } .api summary::-webkit-details-marker { display: none } .api summary .icon-button, .api summary > button { margin-left: auto }
+.api-auth { border: 1px solid var(--border); border-radius: 6px; margin-bottom: 12px } .api-auth label, .api-auth p { margin: 0 10px 8px }
+.api-tag { margin-top: 14px } .api-tag > summary { padding: 6px 0; border-bottom: 1px solid var(--border); margin-bottom: 8px }
+.api-op:not([open]) { content-visibility: auto; contain-intrinsic-size: auto 38px }
+.api-op { --c: var(--accent); border: 1px solid color-mix(in srgb, var(--c) 45%, var(--border)); border-radius: 6px; margin-bottom: 7px; background: color-mix(in srgb, var(--c) 6%, transparent) } .api-op.here { outline: 2px solid var(--c) }
+.api-op.post { --c: var(--term-green) } .api-op.put, .api-op.patch { --c: var(--term-yellow) } .api-op.delete { --c: var(--term-red) } .api-op:is(.head, .options, .trace, .query) { --c: var(--term-magenta) } .api-op.deprecated { opacity: .65 } .api-op.deprecated .api-path { text-decoration: line-through }
+.api-method { background: var(--c); color: var(--bg); font-weight: 700; font-size: 11px; border-radius: 4px; padding: 3px 0; width: 62px; text-align: center; flex: none } .api-path { font: 13px 'JetBrains Mono Variable', monospace; overflow-wrap: anywhere } .api-summary { flex: 1; min-width: 0 } .api-old { font-size: 11px; color: var(--warning) }
+.api-inside { padding: 4px 12px 12px; border-top: 1px solid color-mix(in srgb, var(--c) 30%, var(--border)) } .api-inside table { width: 100%; border-collapse: collapse } .api-inside td { vertical-align: top; padding: 5px 8px 5px 0 } .api-inside td:first-child { width: 32% } .api-inside :is(td > input, td > select, textarea) { width: 100% } .api-inside .buttons { margin: 10px 0 }
+.api-must { color: var(--error); margin-left: 2px }
+.api-response { border-top: 1px solid var(--border) } .api-response > summary { padding: 5px 0 } .api .s2 > summary b, .api b.s2 { color: var(--term-green) } .api :is(.s4, .s5) > summary b, .api b:is(.s4, .s5) { color: var(--term-red) } .api .s3 > summary b, .api b.s3 { color: var(--term-yellow) }
+.api .md { padding: 0; max-width: none; margin: 0 0 8px; font-size: 13px } .api .md pre { font-size: 12px; max-height: 420px; margin: 6px 0 }
+.api-sides { display: grid; grid-template-columns: 1fr 1fr; gap: 12px } .api-sides > :only-child { grid-column: 1 / -1 } .narrow .api-sides, [data-mode='both'] .api-sides { grid-template-columns: 1fr }
+.api-field, .api-schema details > summary { display: flex; flex-wrap: wrap; gap: 2px 8px; padding: 3px 0; border-bottom: 1px solid color-mix(in srgb, var(--border) 60%, transparent) } .api-schema details > summary::before { content: '›'; color: var(--muted) } .api-schema details[open] > summary::before { content: '⌄' } .api-schema .api-schema { padding-left: 16px; border-left: 2px solid var(--border) } .api-schema .mono { font-size: 11px }
+.api-status { display: flex; align-items: center; gap: 10px } .api-models { margin-top: 22px } .api-models > details { border: 1px solid var(--border); border-radius: 6px; margin-top: 6px } .api-models .api-schema:not(.api-schema .api-schema) { padding: 2px 10px 8px }

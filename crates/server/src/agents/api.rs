@@ -148,6 +148,8 @@ struct Desk {
     waits: Mutex<HashMap<String, oneshot::Sender<(String, String)>>>,
     stop: Arc<AtomicBool>,
     stopped: Notify,
+    /// Only to write something: it can do nothing else.
+    plain: bool,
 }
 
 fn split(model: &str) -> (&str, &str) {
@@ -378,7 +380,7 @@ impl Desk {
         let mut params = MessageCreateParams::new(model.id.as_str(), messages, max as i64).system(talk.system.clone()).cache_control(BetaCacheControl::ephemeral());
         // Also when they cannot be used: the beginning has to be the same to be read from the cache.
         let abilities: Vec<BetaToolUnion> = api::abilities().into_iter().filter_map(|a| Some(BetaTool::new(a.name, BetaToolInputSchema::try_from(a.input).ok()?).description(a.about).eager_input_streaming(true).into())).collect();
-        params = params.tools(abilities);
+        if !self.plain { params = params.tools(abilities); }
         if model.adaptive { params = params.thinking(BetaThinkingConfigParam::from_raw(json!({ "type": "adaptive", "display": "summarized" }))); }
         let effort = self.head().effort;
         if !model.efforts.is_empty() {
@@ -507,6 +509,27 @@ impl Desk {
     }
 }
 
+/// One answer, without a conversation.
+pub async fn once(live: Arc<Live>, config: Arc<Config>, models: Arc<Models>, chosen: &str, system: String, text: &str) -> Out<String> {
+    let (p, m) = split(chosen);
+    let head = Head { provider: p.into(), model: m.into(), ..Default::default() };
+    let desk = Desk { live, config, models, head: Mutex::new(head), talk: Default::default(), waits: Default::default(), stop: Default::default(), stopped: Notify::new(), plain: true };
+    if m.is_empty() { desk.choices().await; }
+    let p = desk.provider()?;
+    let model = desk.model(&p).await;
+    if model.id.is_empty() { return Err("Elige un modelo".into()); }
+    {
+        // It is a short text: there is not much to think about.
+        let mut h = desk.head.lock().unwrap_or_else(|e| e.into_inner());
+        h.effort = if model.efforts.iter().any(|e| e == "low") { "low".into() } else { String::new() };
+    }
+    let mut talk = Talk { system, ..Default::default() };
+    talk.turn_to(&p);
+    talk.say(text, &[]);
+    desk.reply(&p, &model, &mut talk, false).await?;
+    Ok(desk.live.with(|c| c.items.iter().filter(|i| i.kind == "text").map(|i| i.text.clone()).collect::<Vec<_>>().join("")))
+}
+
 /// Only to write it shorter.
 trait Effort { fn from_raw_effort(e: &str) -> Self; }
 impl Effort for BetaOutputConfig {
@@ -526,7 +549,7 @@ pub async fn run(live: Arc<Live>, config: Arc<Config>, models: Arc<Models>, star
     if head.model.is_empty() { let (p, m) = split(start.choice("model")); (head.provider, head.model) = (p.into(), m.into()); head.effort = start.choice("effort").into(); }
     let mode = if start.choice("mode").is_empty() { head.mode.as_str() } else { start.choice("mode") };
     head.mode = if ["acceptEdits", "plan", FREE].contains(&mode) { mode.to_string() } else { "default".into() };
-    let desk = Arc::new(Desk { live: live.clone(), config, models, head: Mutex::new(head), talk: tokio::sync::Mutex::new(talk), waits: Default::default(), stop: Default::default(), stopped: Notify::new() });
+    let desk = Arc::new(Desk { live: live.clone(), config, models, head: Mutex::new(head), talk: tokio::sync::Mutex::new(talk), waits: Default::default(), stop: Default::default(), stopped: Notify::new(), plain: false });
     desk.choices().await;
     live.state("idle");
     let mut queue: Vec<(String, Images)> = Vec::new();

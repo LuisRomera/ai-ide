@@ -16,6 +16,21 @@ export interface Prefs {
   inlayHints: boolean; usages: boolean; autoPopup: boolean; autoClose: boolean;
   inlineValues: boolean;
   keys: Record<string, string>;
+  /** Where the buttons of the panels are, when they have been moved, and those that are not shown. */
+  buttons: { left?: string[]; leftBottom?: string[]; right?: string[]; rightBottom?: string[]; hidden?: string[] };
+  sonar: boolean;
+  /** Who wrote the line, at its end; what has changed, in the margin; and every how many minutes the remote is asked (0, never). */
+  gitBlame: boolean;
+  gitMarks: boolean;
+  gitFetch: number;
+  /** Who writes the messages of the commits, and what it has to know. */
+  commitAgent: string;
+  commitModel: string;
+  commitHint: string;
+  /** The rules of SonarLint that are not as they come. */
+  sonarRules: Record<string, { level: 'on' | 'off' }>;
+  /** Whether the bars with those buttons are shown. */
+  bars: boolean;
 }
 
 const KEY = 'ai-ide.prefs';
@@ -29,7 +44,7 @@ export const defaults: Prefs = {
   autosave: true, formatOnSave: false, trimOnSave: false,
   inlayHints: true, usages: true, autoPopup: true, autoClose: true,
   inlineValues: true,
-  keys: {},
+  keys: {}, buttons: {}, bars: true, sonar: true, gitBlame: true, gitMarks: true, gitFetch: 15, commitAgent: '', commitModel: '', commitHint: '', sonarRules: {},
 };
 export const prefs: Prefs = { ...defaults, ...load() };
 export const onPrefs: (() => void)[] = [];

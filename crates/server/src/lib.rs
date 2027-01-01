@@ -1,6 +1,7 @@
 //! HTTP and WebSocket access to the engine, plus the embedded UI.
 //! Used by both the `ai-ide` server and the desktop app.
 
+mod http;
 mod agents;
 mod api;
 mod auth;

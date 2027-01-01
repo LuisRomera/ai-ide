@@ -105,7 +105,7 @@ pub async fn language_server(Query(q): Query<LspQuery>, ws: WebSocketUpgrade) ->
             }
         }
         let result = async {
-            let mut child = spawn(PathBuf::from(&command[0]), &command[1..], &q.root, &Default::default())?;
+            let mut child = spawn(PathBuf::from(&command[0]), &command[1..], &q.root, &lsp::env(&q.language))?;
             let (stdin, stdout) = (child.stdin.take().unwrap(), child.stdout.take().unwrap());
             bridge(socket, stdout, stdin).await;
             child.kill().await?;

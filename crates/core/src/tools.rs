@@ -12,6 +12,8 @@ const CODELLDB: &str = "1.12.3";
 const CLANGD: &str = "23.1.0";
 const JDTLS: &str = "1.64.0";
 const JAVA_DEBUG: &str = "0.53.1";
+const SONARLINT: &str = "6.6.0";
+const SONARLINT_BUILD: &str = "91576";
 
 #[derive(Debug, Serialize)]
 pub struct Tool {
@@ -33,6 +35,7 @@ const TOOLS: &[(&str, &str, &str, u32, &str)] = &[
     ("jdtls", "Java: Eclipse JDT", "Autocompletado, navegación, errores y depurador. Necesita Java 25 o posterior", 52, "jdtls"),
     ("typescript", "JavaScript y TypeScript: servidor de lenguaje", "Navegación entre archivos y tipos de las librerías", 15, "typescript-language-server"),
     ("js-debug", "JavaScript y TypeScript: js-debug", "Depurador de Node.js y de páginas web. Necesita Node.js", 2, ""),
+    ("sonarlint", "SonarLint", "Avisa de errores, código confuso y fallos de seguridad mientras escribes. Necesita Java 25 o posterior", 110, ""),
     ("chrome", "Navegador: Chrome sin ventana", "Ver y depurar páginas web dentro del IDE", 130, ""),
     ("clangd", "C y C++: clangd", "Autocompletado, navegación y errores", 112, "clangd"),
     ("codelldb", "C, C++ y Rust: CodeLLDB", "Depurador", 52, ""),
@@ -209,6 +212,19 @@ fn fill(id: &str, to: &Path) -> Result<()> {
             &format!("https://github.com/microsoft/vscode-js-debug/releases/download/v{JS_DEBUG}/js-debug-dap-v{JS_DEBUG}.tar.gz"),
             to,
         ),
+        "sonarlint" => {
+            let file = format!("sonarlint-vscode-{SONARLINT}.vsix");
+            download_zip(&format!("https://github.com/SonarSource/sonarlint-vscode/releases/download/{SONARLINT}%2B{SONARLINT_BUILD}/{file}"), to, "extension/")?;
+            // Only the engine is of use here; the rest is for VS Code.
+            for e in fs::read_dir(to)?.flatten().filter(|e| !["server", "analyzers", "LICENSE.txt", "NOTICE.txt"].iter().any(|k| e.file_name() == *k)) {
+                if e.path().is_dir() { fs::remove_dir_all(e.path())? } else { fs::remove_file(e.path())? }
+            }
+            if node_for_sonarlint().is_none() {
+                println!("  Node.js para analizar JavaScript, TypeScript y CSS…");
+                node(&to.join("node"))?;
+            }
+            Ok(())
+        }
         "chrome" => {
             let (url, folder) = browser::download()?;
             download_zip(&url, to, &folder)
@@ -310,6 +326,39 @@ fn fill(id: &str, to: &Path) -> Result<()> {
         }
         _ => invalid("Herramienta desconocida"),
     }
+}
+
+/// What SonarLint needs to analyse JavaScript: 22.12 or later, or the one that was downloaded for it.
+pub fn node_for_sonarlint() -> Option<PathBuf> {
+    let own = dir().join("sonarlint/node").join(if cfg!(windows) { "node.exe" } else { "node" });
+    if own.is_file() {
+        return Some(own);
+    }
+    let node = which("node")?;
+    let out = crate::command(&node).arg("--version").output().ok()?;
+    let version = String::from_utf8_lossy(&out.stdout);
+    let mut parts = version.trim().trim_start_matches('v').split('.').map_while(|n| n.parse::<u32>().ok());
+    ((parts.next()?, parts.next()?) >= (22, 12)).then_some(node)
+}
+
+/// Only the program of Node.js, without npm.
+fn node(to: &Path) -> Result<()> {
+    fs::create_dir_all(to)?;
+    let index = to.join("index.json");
+    curl("https://nodejs.org/dist/index.json", &index)?;
+    let versions: serde_json::Value = serde_json::from_slice(&fs::read(&index)?).map_err(std::io::Error::from)?;
+    let Some(version) = versions.as_array().into_iter().flatten().filter_map(|v| v["version"].as_str()).find(|v| v.starts_with("v24.")) else {
+        return invalid("No se encuentra Node.js para descargar");
+    };
+    let arch = if cfg!(target_arch = "aarch64") { "arm64" } else { "x64" };
+    let os = match std::env::consts::OS { "macos" => "darwin", "windows" => "win", os => os };
+    let (base, unpacked) = (format!("https://nodejs.org/dist/{version}/node-{version}-{os}-{arch}"), to.join("unpacked"));
+    if cfg!(windows) { download_zip(&format!("{base}.zip"), &unpacked, "")? } else { download_tar(&format!("{base}.tar.gz"), &unpacked)? }
+    let file = if cfg!(windows) { "node.exe" } else { "node" };
+    let Some(from) = find_dir(&unpacked, file, 3) else { return invalid("Descarga con un formato inesperado") };
+    fs::rename(from.join(file), to.join(file))?;
+    fs::remove_dir_all(&unpacked)?;
+    Ok(fs::remove_file(index)?)
 }
 
 /// The folder with this file, at most so deep.

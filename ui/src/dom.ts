@@ -27,6 +27,7 @@ const PATHS: Record<string, string> = {
   close: 'M4.5 4.5l7 7M11.5 4.5l-7 7',
   chevron: 'M6 4l4 4-4 4',
   down: 'M4 6l4 4 4-4',
+  up: 'M4 10l4-4 4 4',
   plus: 'M8 3.5v9M3.5 8h9',
   refresh: 'M13 8a5 5 0 1 1-1.6-3.7M13 2.5v3h-3',
   branch: 'M4.5 3v10M4.5 10c0-3 7-1.5 7-5M11.5 3v2',

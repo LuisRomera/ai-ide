@@ -19,7 +19,7 @@ export interface PythonEnv { kind: 'venv' | 'conda' | 'system'; dir: string; exe
 export interface RunField { id: string; label: string; kind: 'text' | 'raw' | 'number' | 'file' | 'dir' | 'check' | 'select' | 'list'; value?: string; hint?: string; ext?: string; suggest?: string; options?: string[]; required: boolean }
 export interface RunType { id: string; name: string; group: string; icon: string; fields: RunField[]; url: string | null; open: boolean; debug: 'browser' | 'both' | 'java' | 'main' | 'each' | 'none' | null }
 export interface Change { path: string; from: string | null; status: 'A' | 'M' | 'D' | 'R' | '?' | 'U' }
-export interface GitStatus { repo: boolean; branch: string; upstream: string | null; ahead: number; behind: number; changes: Change[] }
+export interface GitStatus { repo: boolean; branch: string; head: string; upstream: string | null; ahead: number; behind: number; changes: Change[] }
 export interface TermInfo { id: number; title: string; command: string | null; cwd: string; exit: number | null }
 export interface Hit { path: string; line: number; col: number; end: number; text: string; from: number; to: number }
 export interface Settings { lan: boolean; port: number }
@@ -47,11 +47,11 @@ export class ApiError extends Error {
   constructor(readonly said: string, readonly status: number) { super($s(said)); }
 }
 
-export async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
+export async function call<T>(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
   let res: Response;
   try {
     res = await fetch(path, {
-      method,
+      method, signal,
       headers: body === undefined || body instanceof Blob ? undefined : { 'Content-Type': 'application/json' },
       body: body === undefined || body instanceof Blob ? body : JSON.stringify(body),
     });
@@ -106,6 +106,8 @@ export const api = {
   git: () => call<GitStatus>('GET', query('/api/git', { root: root() })),
   gitOriginal: (path: string) => call<string>('GET', query('/api/git/original', { root: root(), path })),
   /** Runs git and returns what it prints. */
+  /** A request to any server, made by that of the IDE. */
+  http: <T>(request: { method: string; url: string; headers: [string, string][]; body?: string }, signal?: AbortSignal) => call<T>('POST', '/api/http', request, signal),
   gitRun: (...args: string[]) => call<string>('POST', '/api/git', { op: 'run', root: root(), args }),
   gitDo: <T = null>(op: string, args: object = {}) => call<T>('POST', '/api/git', { op, root: root(), ...args }),
   replace: (q: SearchQuery, replacement: string, paths: string[]) =>

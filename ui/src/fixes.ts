@@ -5,6 +5,7 @@ import { getDoc, isReadOnly } from './docs';
 import { attempt, menu, MenuItem } from './dom';
 import { clientFor, isImport } from './lsp';
 import { functionAt, options } from './pyimports';
+import { sonarActions } from './sonar';
 
 type Model = monaco.editor.ITextModel;
 type Marker = monaco.editor.IMarkerData;
@@ -117,8 +118,9 @@ async function find(m: Model, r: monaco.IRange, only?: string): Promise<Found> {
   const wrong = wrongAt(m, r);
   const client = await clientFor(m.getLanguageId());
   const range = wrong[0] && monaco.Range.isEmpty(r) ? wrong[0] : r;
-  const [py, actions] = await Promise.all([
+  const [py, sonar, actions] = await Promise.all([
     m.getLanguageId() === 'python' ? python(m, wrong) : { imports: [], local: [] },
+    only ? [] : sonarActions(m, range),
     client?.actions(m, range, wrong, only) ?? [],
   ]);
   const fix = (a: monaco.languages.CodeAction): Fix => ({ label: a.title, run: () => client!.act(a) });
@@ -128,7 +130,7 @@ async function find(m: Model, r: monaco.IRange, only?: string): Promise<Found> {
   const missing = actions.filter((a, i) => isImport(a) && actions.findIndex((b) => b.title === a.title) === i).sort((a, b) => rank(a.title) - rank(b.title));
   const rest = actions.filter((a) => !isImport(a)).sort((a, b) => order(a) - order(b));
   const own = py.imports.length || missing.length || m.getLanguageId() === 'python' ? [] : await anywhere(m, wrong, monaco.Range.getStartPosition(r), !!client);
-  return { ...py, imports: [...py.imports, ...missing.map(fix), ...own], others: rest.map(fix) };
+  return { ...py, imports: [...py.imports, ...missing.map(fix), ...own], others: [...rest.filter((a) => order(a) < 2).map(fix), ...sonar.filter((a) => a.fix), ...rest.filter((a) => order(a) === 2).map(fix), ...sonar.filter((a) => !a.fix)] };
 }
 
 /** Alt+Enter: a menu next to the cursor. The first is chosen with Enter. */

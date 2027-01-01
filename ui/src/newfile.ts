@@ -10,6 +10,32 @@ const html = (n: Names) => `<!doctype html>\n<html lang="${language}">\n<head>\n
 const jvm = (what: string) => (n: Names) => `${n.pack ? `package ${n.pack};\n\n` : ''}public ${what} ${n.type} {\n\n}\n`;
 const kotlin = (n: Names) => (n.pack ? `package ${n.pack}\n\n` : '');
 const component = (n: Names) => `export default function ${n.type}() {\n  return (\n    <div>\n\n    </div>\n  );\n}\n`;
+const openapi = (n: Names) => `openapi: 3.1.1
+info:
+  title: ${n.stem}
+  version: 1.0.0
+servers:
+  - url: http://localhost:8080
+paths:
+  /ping:
+    get:
+      summary: Ping
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Pong'
+components:
+  schemas:
+    Pong:
+      type: object
+      required: [ok]
+      properties:
+        ok:
+          type: boolean
+`;
 const space = (n: Names) => n.type || 'App';
 
 const GROUPS: [string, Kind[]][] = [
@@ -22,7 +48,7 @@ const GROUPS: [string, Kind[]][] = [
     k('React (TSX)', '.tsx', component), k('React (JSX)', '.jsx', component),
     k('Vue', '.vue', () => '<script setup lang="ts">\n\n</script>\n\n<template>\n\n</template>\n\n<style scoped>\n\n</style>\n'),
     k('Svelte', '.svelte', () => '<script lang="ts">\n\n</script>\n\n<style>\n\n</style>\n'), k('Astro', '.astro', () => '---\n\n---\n\n'),
-    k('SCSS', '.scss'), k('Less', '.less'), k('Módulo de JavaScript', '.mjs'), k('Tipos de TypeScript', '.d.ts'), k('GraphQL', '.graphql'),
+    k('SCSS', '.scss'), k('Less', '.less'), k('Módulo de JavaScript', '.mjs'), k('Tipos de TypeScript', '.d.ts'), k('GraphQL', '.graphql'), k('OpenAPI', '.yaml', openapi),
     k('Imagen SVG', '.svg', () => '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">\n\n</svg>\n'),
   ]],
   ['Java, Kotlin y .NET', [

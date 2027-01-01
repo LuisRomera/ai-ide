@@ -3,6 +3,9 @@ import { api, basename, project } from './api';
 import { closeDoc, Doc, getDoc, loadDoc, normal, onDocChange, reload, save, saveAll, uriOf, isReadOnly } from './docs';
 import { TYPE } from './transfer';
 import { attempt, confirm, copy, fileIcon, h, icon, iconButton, menu, MenuItem, toast } from './dom';
+import { look } from './sonar';
+import { isOpenApi, onKind } from './openapi';
+import type { ApiPage } from './openapi/page';
 import { attach } from './lsp';
 import { editorOptions, onPrefs } from './prefs';
 import type { Preview } from './preview';
@@ -18,7 +21,11 @@ interface Tab { id: string; title: string; doc?: Doc; diff?: Diff; page?: Page; 
 export type Mode = 'code' | 'both' | 'preview';
 const MODES: [Mode, string][] = [['code', 'Código'], ['both', 'Código y vista previa'], ['preview', 'Vista previa']];
 const isMarkdown = (t: Tab | null) => !!t?.doc && !t.diff && t.doc.model.getLanguageId() === 'markdown';
-const usualMode = () => MODES.find(([m]) => m === localStorage.getItem('ai-ide.markdown'))?.[0] ?? 'both';
+const isApi = (t: Tab | null) => !!t?.doc && !t.diff && isOpenApi(t.doc.model);
+/** Those that can be seen as a page too. */
+const hasPage = (t: Tab | null) => isMarkdown(t) || isApi(t);
+const modeKey = (t: Tab) => (isApi(t) ? 'ai-ide.openapi' : 'ai-ide.markdown');
+const usualMode = (t: Tab) => MODES.find(([m]) => m === localStorage.getItem(modeKey(t)))?.[0] ?? 'both';
 
 export const onActive: (() => void)[] = [];
 export const onCursor: (() => void)[] = [];
@@ -46,7 +53,9 @@ class Pane {
   private modes = h('div', { class: 'modes', role: 'group', 'aria-label': 'Cómo ver el archivo', hidden: true }, ...MODES.map(([m, name]) => iconButton(`md-${m}`, name, () => this.setMode(m))));
   private stack = h('div', { class: 'editor-stack' }, this.empty, this.host, this.diffHost, this.pages);
   readonly el = h('div', { class: 'pane' }, h('div', { class: 'pane-head' }, this.strip, this.modes), this.banner, this.stack);
-  private preview: Preview | null = null;
+  private previews: { md?: Preview; api?: ApiPage } = {};
+  /** The one of what is open. */
+  private get preview(): Preview | ApiPage | undefined { return isApi(this.current) ? this.previews.api : this.previews.md; }
   readonly editor: Editor;
   diffEditor: monaco.editor.IStandaloneDiffEditor | null = null;
 
@@ -131,6 +140,7 @@ class Pane {
       const path = tab.doc.path;
       if (!tab.doc.external) recent = [path, ...recent.filter((p) => p !== path)];
       void attach(tab.doc);
+      void look(tab.doc);
     }
     this.showMode(tab.line);
     focusPane(this, true);
@@ -143,10 +153,10 @@ class Pane {
 
   setMode(mode: Mode) {
     const tab = this.current;
-    if (!tab || !isMarkdown(tab)) return;
+    if (!tab || !hasPage(tab)) return;
     const line = tab.mode === 'preview' ? this.preview?.line() : undefined;
     tab.mode = mode;
-    localStorage.setItem('ai-ide.markdown', mode); // for the next ones
+    localStorage.setItem(modeKey(tab), mode); // for the next ones
     this.showMode(line);
     if (mode !== 'preview' && line !== undefined) void import('./preview').then((m) => m.toLine(this.editor, line));
     this.focus();
@@ -156,29 +166,36 @@ class Pane {
   /** `line`: what to have at the top of the page; without it, the same as the text. */
   private showMode(line?: number) {
     const tab = this.current;
-    const mode = isMarkdown(tab) ? (tab!.mode ??= usualMode()) : 'code';
-    this.modes.hidden = !isMarkdown(tab);
+    const mode = hasPage(tab) ? (tab!.mode ??= usualMode(tab!)) : 'code';
+    this.modes.hidden = !hasPage(tab);
     [...this.modes.children].forEach((b, i) => b.setAttribute('aria-pressed', String(MODES[i][0] === mode)));
-    if (mode === 'code') this.preview?.show(null);
-    else {
-      void import('./preview').then((m) => {
-        if (!this.preview) {
-          this.preview = new m.Preview(this.editor);
-          this.stack.append(this.preview.el);
-        }
+    const api = isApi(tab);
+    if (mode === 'code' || api) this.previews.md?.show(null);
+    if (mode === 'code' || !api) this.previews.api?.show(null);
+    if (mode !== 'code') {
+      void Promise.all([import('./preview'), api ? import('./openapi/page') : null]).then(([m, a]) => {
         if (this.current !== tab || tab!.mode !== mode) return;
+        let preview = this.preview;
+        if (!preview) {
+          preview = a ? (this.previews.api = new a.ApiPage(this.editor)) : (this.previews.md = new m.Preview(this.editor));
+          this.stack.append(preview.el);
+        }
+        for (const p of [this.previews.md, this.previews.api]) if (p) p.el.hidden = p !== preview;
         const at = line ?? (mode === 'preview' ? m.topLine(this.editor) : undefined);
         this.stack.dataset.mode = mode;
         this.host.hidden = mode === 'preview';
         this.editor.layout();
-        this.preview.show(tab!.doc!, mode === 'both', at);
-        if (mode === 'preview' && focused === this && (document.activeElement === document.body || this.host.contains(document.activeElement))) this.preview.el.focus();
+        preview.show(tab!.doc!, mode === 'both', at);
+        if (mode === 'preview' && focused === this && (document.activeElement === document.body || this.host.contains(document.activeElement))) preview.el.focus();
       }).catch((e: Error) => toast(e.message, 'error'));
       return;
     }
     this.stack.dataset.mode = mode;
     if (tab?.doc && !tab.diff) this.host.hidden = false;
   }
+
+  /** Something written in it makes it another kind of document. */
+  kind(uri: string) { if (this.current?.doc?.uri === uri) { this.showMode(); onActive.forEach((f) => f()); } }
 
   /** Takes a page without its text to a line. */
   goTo(line: number) {
@@ -249,6 +266,7 @@ class Pane {
 
 const panes: Pane[] = [];
 let focused: Pane;
+onKind.push((uri) => panes.forEach((p) => p.kind(uri)));
 export const editorArea = h('main', { class: 'editor-area' });
 
 function focusPane(p: Pane, force = false) {
@@ -268,7 +286,7 @@ focused = addPane();
 
 const allTabs = () => panes.flatMap((p) => p.tabs);
 /** Only for Markdown files; null for the rest. */
-export const activeMode = () => (isMarkdown(focused.current) ? focused.current!.mode ?? null : null);
+export const activeMode = () => (hasPage(focused.current) ? focused.current!.mode ?? null : null);
 export const setMode = (m: Mode) => focused.setMode(m);
 export const activeEditor = () => (focused.current?.diff && focused.diffEditor ? focused.diffEditor.getModifiedEditor() as Editor : focused.editor);
 export const codeEditors = () => panes.map((p) => p.editor);

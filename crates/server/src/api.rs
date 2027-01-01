@@ -90,6 +90,7 @@ pub fn routes() -> Router<Shared> {
         .route("/api/git/original", get(git_original))
         .route("/api/lsp", get(lsp_info))
         .route("/api/db", get(databases).post(database))
+        .route("/api/http", post(crate::http::send))
         .route("/api/browser", get(browser::state).post(browser::start))
         .route("/api/browser/root", post(browser::web_root))
         .route("/api/terms", get(terms).post(new_term))
@@ -358,6 +359,8 @@ enum GitAction {
     Commit { root: PathBuf, paths: Vec<String>, message: String, #[serde(default)] amend: bool },
     Revert { root: PathBuf, path: String },
     Branches { root: PathBuf },
+    Blame { root: PathBuf, path: String, line: u32, #[serde(default)] text: Option<String> },
+    Fetch { root: PathBuf, minutes: u64 },
     Run { root: PathBuf, args: Vec<String> },
     Switch { root: PathBuf, branch: String, #[serde(default)] create: bool },
 }
@@ -368,6 +371,8 @@ async fn git_action(Json(a): Json<GitAction>) -> Reply {
             GitAction::Init { root } => json!(git::init(&root)?),
             GitAction::Commit { root, paths, message, amend } => json!(git::commit(&root, &paths, &message, amend)?),
             GitAction::Revert { root, path } => json!(git::revert(&root, &path)?),
+            GitAction::Blame { root, path, line, text } => json!(git::blame(&root, &path, line, text.as_deref())?),
+            GitAction::Fetch { root, minutes } => json!(git::fetch(&root, minutes)?),
             GitAction::Branches { root } => json!(git::branches(&root)?),
             GitAction::Run { root, args } => json!(git::run(&root, &args)?),
             GitAction::Switch { root, branch, create } => json!(git::switch(&root, &branch, create)?),

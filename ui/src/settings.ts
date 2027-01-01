@@ -21,8 +21,8 @@ export async function openSettings(first = 'Apariencia') {
     const box = h('input', { type: 'checkbox', checked: next[key], onchange: () => { (next[key] as boolean) = box.checked; } });
     return h('label', { class: 'check' }, box, text);
   };
-  const number = (key: 'fontSize' | 'lineHeight' | 'tabSize', text: string, min: number, max: number, step = 1) => {
-    const input = h('input', { type: 'number', min, max, step, value: String(next[key]), onchange: () => { next[key] = Math.min(max, Math.max(min, Number(input.value) || defaults[key])); } });
+  const number = (key: 'fontSize' | 'lineHeight' | 'tabSize' | 'gitFetch', text: string, min: number, max: number, step = 1) => {
+    const input = h('input', { type: 'number', min, max, step, value: String(next[key]), onchange: () => { next[key] = Math.min(max, Math.max(min, input.value === '' || Number.isNaN(Number(input.value)) ? defaults[key] : Number(input.value))); } });
     return h('label', {}, text, input);
   };
   const group = (title: string, ...children: (Node | null)[]) => h('fieldset', {}, h('legend', {}, title), ...children);
@@ -50,6 +50,8 @@ export async function openSettings(first = 'Apariencia') {
         check('sticky', 'Mantener arriba la función actual'), check('guides', 'Guías de sangría'), check('whitespace', 'Espacios y tabuladores'), check('minimap', 'Minimapa'), check('wrap', 'Ajustar las líneas largas')),
       group('Sangría', number('tabSize', 'Espacios por nivel', 1, 16), check('insertSpaces', 'Usar espacios en lugar de tabuladores'), check('detectIndent', 'Seguir la sangría que ya tenga cada archivo')),
       group('Al escribir', check('autoPopup', 'Sugerencias automáticas'), check('autoClose', 'Cerrar paréntesis y comillas')),
+      group('Git', check('gitBlame', 'Quién cambió la línea, al final de ella'), check('gitMarks', 'Marcas en el margen de lo que ha cambiado'), number('gitFetch', 'Mirar cada cuántos minutos si hay algo nuevo (0, nunca)', 0, 1440)),
+      group('SonarLint', check('sonar', 'Buscar errores y código confuso mientras escribo')),
       group('Al guardar', check('autosave', 'Guardar automáticamente'), check('formatOnSave', `Dar formato al guardar con ${keyText('save')}`), check('trimOnSave', `Quitar los espacios al final de las líneas al guardar con ${keyText('save')}`)),
       group('Depuración', check('inlineValues', 'Mostrar los valores de las variables dentro del código'))) },
   ];

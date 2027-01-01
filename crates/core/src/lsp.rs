@@ -63,7 +63,52 @@ pub struct Server {
 const TOOLS: &[(&str, &str)] =
     &[("rust", "rust-analyzer"), ("python", "pyright"), ("typescript", "typescript"), ("go", "gopls"), ("c", "clangd"), ("java", "jdtls")];
 
+/// What can be analysed without a server of SonarQube.
+const SONAR: &[&str] = &[
+    "AZURERESOURCEMANAGER", "CLOUDFORMATION", "CSS", "DOCKER", "GO", "HTML", "JAVA", "JS", "JSON", "KUBERNETES", "PHP", "PYTHON", "SECRETS", "TERRAFORM", "TS", "XML", "YAML",
+];
+
+/// SonarLint goes along with the server of the language, whichever it is.
+fn sonarlint(root: &Path) -> Server {
+    let base = tools::dir().join("sonarlint");
+    let jar = base.join("server/sonarlint-ls.jar");
+    let java = tools::java_for_ide();
+    let own = tools::data_dir().join("sonarlint");
+    let command = java.as_ref().filter(|_| jar.is_file()).map(|java| {
+        let mut c = vec![java.to_string_lossy().into_owned()];
+        // Nothing about its use is sent to anybody.
+        c.extend(["-Dsonarlint.telemetry.disabled=true", "-XX:-UseBASE64Intrinsics", "-XX:+UseSerialGC", "-XX:TieredStopAtLevel=1", "-Xmx1g", "-jar"].map(String::from));
+        c.extend([jar.to_string_lossy().into_owned(), "-stdio".into(), "-analyzers".into(), base.join("analyzers/sonarjava.jar").to_string_lossy().into_owned()]);
+        c
+    });
+    // C and C++ cannot be understood without knowing how they are compiled.
+    let compiled = ["compile_commands.json", "build/compile_commands.json", "out/compile_commands.json"].iter().map(|p| root.join(p)).find(|p| p.is_file());
+    let languages: Vec<_> = SONAR.iter().copied().chain(compiled.iter().flat_map(|_| ["C", "CPP"])).collect();
+    Server {
+        command,
+        tool: Some(if java.is_none() { "jdk" } else { "sonarlint" }),
+        init: json!({
+            "productKey": "ai-ide", "productName": "AI IDE", "productVersion": env!("CARGO_PKG_VERSION"), "telemetryStorage": own.join("usage"),
+            "workspaceName": project::key(root), "firstSecretDetected": true, "showVerboseLogs": false, "platform": std::env::consts::OS, "architecture": std::env::consts::ARCH,
+            "additionalAttributes": {}, "enableNotebooks": false, "standaloneEnabledLanguages": languages, "clientNodePath": tools::node_for_sonarlint(),
+            "connections": { "sonarqube": [], "sonarcloud": [] }, "focusOnNewCode": false, "automaticAnalysis": true,
+        }),
+        settings: json!({ "sonarlint": { "disableTelemetry": true, "automaticAnalysis": true, "pathToCompileCommands": compiled } }),
+        languages: languages.iter().map(|l| l.to_string()).collect(),
+        ..Default::default()
+    }
+}
+
+/// What a server needs to find in its environment.
+pub fn env(language: &str) -> std::collections::BTreeMap<String, String> {
+    let home = || tools::data_dir().join("sonarlint").to_string_lossy().into_owned();
+    if language == "sonarlint" { [("SONARLINT_USER_HOME".to_owned(), home())].into() } else { Default::default() }
+}
+
 pub fn find(language: &str, root: &Path) -> Server {
+    if language == "sonarlint" {
+        return sonarlint(root);
+    }
     let Some((langs, commands, install)) = SERVERS.iter().find(|s| s.0.contains(&language)) else {
         return Server::default();
     };

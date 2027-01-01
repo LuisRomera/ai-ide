@@ -1,4 +1,5 @@
 import { api, project } from './api';
+import { $s } from './i18n';
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- DAP bodies depend on the adapter */
 export type Json = any;
@@ -29,7 +30,7 @@ export class Dap {
       socket.onerror = () => reject(new Error('No se pudo conectar con el depurador'));
       socket.onmessage = (e) => {
         const first = JSON.parse(e.data);
-        if (first.failed) { socket.close(); return reject(new Error(first.failed)); }
+        if (first.failed) { socket.close(); return reject(new Error($s(first.failed))); }
         const dap = new Dap(socket, 'adapter' in where ? where.adapter : '');
         dap.port = first.port;
         socket.onmessage = (m) => dap.receive(JSON.parse(m.data));

@@ -1,15 +1,20 @@
 //! IDE engine: everything that touches the machine, with no knowledge of HTTP or UI.
 
+pub mod agents;
 pub mod autoimport;
 pub mod browser;
+pub mod cli;
+pub mod cloud;
 pub mod config;
 pub mod db;
 pub mod debug;
 pub mod dependencies;
+pub mod docker;
 pub mod files;
 pub mod git;
 pub mod history;
 pub mod imports;
+pub mod k8s;
 pub mod libraries;
 pub mod lsp;
 pub mod project;
@@ -82,7 +87,7 @@ pub fn extend_path() {
         std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
     let mut extra: Vec<PathBuf> = Vec::new();
     if let Some(home) = dirs::home_dir() {
-        for d in [".local/bin", ".cargo/bin", "go/bin", ".deno/bin", ".bun/bin", ".dotnet", ".ghcup/bin"] {
+        for d in [".local/bin", ".cargo/bin", "go/bin", ".deno/bin", ".bun/bin", ".dotnet", ".ghcup/bin", ".opencode/bin"] {
             extra.push(home.join(d));
         }
     }

@@ -1,3 +1,5 @@
+import { $s } from './i18n';
+
 export interface Entry { name: string; path: string; dir: boolean }
 export interface FileContent { content: string; version: string }
 export interface RunConfig {
@@ -41,16 +43,17 @@ export interface Driver { id: string; kind: string; name: string; url: string; p
 export interface SearchQuery { q: string; case: boolean; word: boolean; regex: boolean }
 
 export class ApiError extends Error {
-  constructor(message: string, readonly status: number) { super(message); }
+  /** `said` is what the server said, before translating it. */
+  constructor(readonly said: string, readonly status: number) { super($s(said)); }
 }
 
-async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
+export async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
   let res: Response;
   try {
     res = await fetch(path, {
       method,
-      headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
-      body: body === undefined ? undefined : JSON.stringify(body),
+      headers: body === undefined || body instanceof Blob ? undefined : { 'Content-Type': 'application/json' },
+      body: body === undefined || body instanceof Blob ? body : JSON.stringify(body),
     });
   } catch {
     throw new ApiError('Sin conexión con el servidor', 0);
@@ -87,6 +90,9 @@ export const api = {
   createFile: (path: string) => call('POST', '/api/fs', { op: 'create_file', root: root(), path }),
   createDir: (path: string) => call('POST', '/api/fs', { op: 'create_dir', root: root(), path }),
   rename: (path: string, to: string) => call('POST', '/api/fs', { op: 'rename', root: root(), path, to }),
+  /** From this project or another; gives the path of the copy. */
+  copy: (from: string, path: string, to: string) => call<string>('POST', '/api/fs', { op: 'copy', from, path, root: root(), to }),
+  upload: (path: string, file: Blob, replace: boolean) => call('PUT', query('/api/upload', { root: root(), path, replace: String(replace) }), file),
   remove: (path: string) => call('POST', '/api/fs', { op: 'delete', root: root(), path }),
   search: (q: SearchQuery) =>
     call<{ hits: Hit[]; truncated: boolean }>('POST', '/api/search', { root: root(), ...q }),

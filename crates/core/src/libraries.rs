@@ -76,6 +76,9 @@ fn python(root: &Path, exe: &Path, out: &mut Vec<Library>) {
         let name = p.file_name().unwrap_or_default().to_string_lossy();
         out.push(library(&group, name, p));
     }
+    for l in python::linked(&paths) {
+        out.push(library(&group, format!("{} (enlazada)", l.names.join(", ")), &l.dir));
+    }
 }
 
 fn java(out: &mut Vec<Library>) {

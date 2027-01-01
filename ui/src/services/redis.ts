@@ -1,3 +1,4 @@
+import { keyText } from '../commands';
 import type { Connection } from '../api';
 import { attempt, confirm, copy, h, icon, MenuItem, toast } from '../dom';
 import { ask, label, refresh, row } from '../database';
@@ -5,6 +6,7 @@ import { showLog } from '../results';
 import { dropPages, openPage } from '../tabs';
 import { area, Browser, button, columns, copyButton, facts, field, form, input, plural, select, Service, text } from './common';
 import { words } from './consoles';
+import { locale } from '../i18n';
 
 interface Key { name: string; raw: string | null; type: string }
 interface Content { type: string; ttl: number | null; size?: number; text?: string; editable?: boolean; rows?: string[][] }
@@ -18,12 +20,12 @@ export const redis: Service = {
     const all = await ask<{ db: number; keys: number }[]>(c, 'databases');
     return all.filter((d) => d.keys || d.db === 0).map((d) => {
       const view = views.get(`${c.id}/${d.db}`);
-      return row(`${c.id}/${d.db}`, 1, [icon('schema'), ...label(`db${d.db}`, `${d.keys.toLocaleString('es')}${view?.match ? ` · ${view.match}` : ''}`)], { load: () => keyRows(c, d.db), menu: () => [
+      return row(`${c.id}/${d.db}`, 1, [icon('schema'), ...label(`db${d.db}`, `${d.keys.toLocaleString(locale)}${view?.match ? ` · ${view.match}` : ''}`)], { load: () => keyRows(c, d.db), menu: () => [
         { label: 'Buscar claves…', run: () => search(c, d.db) }, { label: 'Quitar el filtro', disabled: !view?.match, run: () => { views.delete(`${c.id}/${d.db}`); return refresh(c); } }, { label: 'Nueva clave…', run: () => create(c, d.db) }, null, { label: 'Actualizar', run: () => refresh(c) }] });
     });
   },
   menu: (c) => [{ label: 'Nueva clave…', run: () => create(c, 0) }],
-  console: { extension: 'redis', language: 'redis', hint: 'Ctrl+Intro ejecuta el comando de la línea o los seleccionados', start: '# Un comando por línea\nINFO server\n', run },
+  console: { extension: 'redis', language: 'redis', hint: '{key} ejecuta el comando de la línea o los seleccionados', start: '# Un comando por línea\nINFO server\n', run },
 };
 
 async function search(c: Connection, db: number) {
@@ -58,12 +60,12 @@ function group(c: Connection, db: number, keys: Key[], prefix: string, depth: nu
   const out: [string, () => HTMLElement][] = [];
   for (const [name, inside] of groups) {
     if (inside.length === 1) alone.push(inside[0]);
-    else out.push([name, () => row(`${c.id}/${db}/group/${name}`, depth, [icon('folder'), ...label(name.slice(prefix.length, -1), inside.length.toLocaleString('es'))], { load: async () => group(c, db, inside, name, depth + 1) })]);
+    else out.push([name, () => row(`${c.id}/${db}/group/${name}`, depth, [icon('folder'), ...label(name.slice(prefix.length, -1), inside.length.toLocaleString(locale))], { load: async () => group(c, db, inside, name, depth + 1) })]);
   }
   out.sort((a, b) => a[0].localeCompare(b[0]));
   alone.sort((a, b) => a.name.localeCompare(b.name));
   return [...out.map(([, make]) => make()), ...alone.map((k) => row(`${c.id}/${db}/key/${k.raw ?? k.name}`, depth, [icon('key'), ...label(k.name.slice(prefix.length) || k.name, TYPES[k.type] ?? k.type)], {
-    title: k.name, open: () => keyPage(c, db, k), menu: () => [{ label: 'Ver el valor', key: 'Intro', run: () => keyPage(c, db, k) }, { label: 'Copiar el nombre', run: () => copy(k.name) }, null, { label: 'Borrar…', danger: true, run: () => remove(c, db, k) }] }))];
+    title: k.name, open: () => keyPage(c, db, k), menu: () => [{ label: 'Ver el valor', key: keyText('list-open'), run: () => keyPage(c, db, k) }, { label: 'Copiar el nombre', run: () => copy(k.name) }, null, { label: 'Borrar…', danger: true, run: () => remove(c, db, k) }] }))];
 }
 
 const command = (c: Connection, db: number, args: (string | number)[], k?: Key) => ask<{ text: string; db: number }>(c, 'command', { db, args: args.map(String), ...(k ? { key: k.name, raw: k.raw, keyAt: 1 } : {}) });
@@ -104,7 +106,7 @@ function keyPage(c: Connection, db: number, k: Key) {
       await form(old ? 'Cambiar el elemento' : 'Añadir un elemento', old ? 'Guardar' : 'Añadir', boxes.map((b, i) => field(kind.fields[i], b)), () => send(old ? kind.change!(old, boxes.map((b) => b.value)) : kind.add(boxes.map((b) => b.value))));
     };
     const view: Browser = new Browser({ open: edit, select: (r) => { const row = now.rows![r]; const last = row.at(-1)!; view.detail(facts(...row.slice(0, -1).map((v, i): [string, string] => [KINDS[now.type].columns[i], v])), text(last), h('div', { class: 'page-actions' }, copyButton(() => last))); },
-      menu: (r): (MenuItem | null)[] => { const kind = KINDS[now.type]; const old = now.rows![r]; return [{ label: 'Cambiar…', key: 'Intro', disabled: !kind.change || fixed(old), run: () => edit(r) }, { label: 'Borrar', danger: true, disabled: !kind.remove || fixed(old), run: () => send([kind.remove!(old)]) }]; } });
+      menu: (r): (MenuItem | null)[] => { const kind = KINDS[now.type]; const old = now.rows![r]; return [{ label: 'Cambiar…', key: keyText('list-open'), disabled: !kind.change || fixed(old), run: () => edit(r) }, { label: 'Borrar', danger: true, disabled: !kind.remove || fixed(old), run: () => send([kind.remove!(old)]) }]; } });
     const add = button('Añadir…', () => edit());
     const save = button('Guardar', async () => { await send([now.type === 'string' ? ['SET', '', value.value, 'KEEPTTL'] : ['JSON.SET', '', '$', value.value]]); toast('Guardado'); }, { class: 'primary' });
     const expire = button('Caducidad…', async () => {

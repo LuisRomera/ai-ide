@@ -2,6 +2,7 @@ import { attempt, confirm, copy, dialog, h, iconButton, MenuItem, resizer } from
 import { grid, Grid, Rows } from '../results';
 import type { Connection } from '../api';
 import { pretty } from './json';
+import { locale } from '../i18n';
 
 /** How the panel shows a kind of server that is not a SQL database. */
 export interface Service {
@@ -23,7 +24,7 @@ export const check = (text: string, checked = false) => { const box = h('input',
 export const button = (text: string, run: () => unknown, props: object = {}) => h('button', { type: 'button', onclick: () => attempt(run), ...props }, text);
 export const form = (title: string, ok: string, body: (HTMLElement | null)[], submit: () => unknown) => dialog({ title, ok, wide: true, body: [h('div', { class: 'db-form' }, ...body)], submit });
 export const whole = (text: string, name: string, least = 0) => { const n = Number(text.trim()); if (!text.trim() || !Number.isInteger(n) || n < least) throw new Error(`${name}: escribe un número entero${least > 0 ? ` a partir de ${least}` : ''}`); return n; };
-export const plural = (n: number, one: string, many: string) => `${n.toLocaleString('es')} ${n === 1 ? one : many}`;
+export const plural = (n: number, one: string, many: string) => `${n.toLocaleString(locale)} ${n === 1 ? one : many}`;
 
 const two = (n: number, digits = 2) => String(n).padStart(digits, '0');
 export function time(ms: number) {

@@ -20,6 +20,8 @@ fn window(app: &tauri::AppHandle, label: &str, url: tauri::Url, size: (f64, f64)
         .inner_size(size.0, size.1)
         .min_inner_size(640.0, 400.0)
         .initialization_script("window.aideDesktop = true")
+        // Otherwise the page is not told of what is dragged over it.
+        .disable_drag_drop_handler()
         // The window is only for the IDE; it never shows another site.
         .on_navigation(move |to| to.scheme() == "about" || to.origin() == inside)
         .on_new_window(move |to, _| {

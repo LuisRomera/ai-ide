@@ -1,3 +1,4 @@
+import { keyIs, keyText } from './commands';
 import { attempt, confirm, copy, dialog, h, icon, iconButton, menu, MenuItem } from './dom';
 
 export interface Column { name: string; type: string; number: boolean }
@@ -18,7 +19,7 @@ export const resultsHooks = { show: () => {} };
 
 const strip = h('div', { class: 'tabs', role: 'tablist', 'aria-label': 'Resultados' });
 const bodies = h('div', { class: 'result-bodies' });
-const hint = h('p', { class: 'hint' }, 'Haz doble clic en una tabla del panel Bases de datos, o ejecuta una consulta en una consola SQL con Ctrl+Intro.');
+const hint = h('p', { class: 'hint' }, 'Haz doble clic en una tabla del panel Bases de datos, o ejecuta una consulta en una consola SQL.');
 const stop = iconButton('stop', 'Detener la consulta', () => attempt(() => stopping()));
 const save = iconButton('save', 'Descargar estos resultados como CSV', () => { if (current?.data) download(current.title, current.data); });
 export const resultsPanel = h('div', { class: 'terminals results-panel' },
@@ -169,14 +170,15 @@ export function grid(data: Rows, view?: View, sort?: (name: string) => unknown, 
   const text = () => rows[row]?.[column] ?? '';
   const view_ = () => row < 0 ? undefined : items?.open ? items.open(row) : dialog({ title: columns[column].name, ok: 'Cerrar', cancel: '', wide: true, body: [h('textarea', { class: 'mono', rows: '14', readonly: true, value: text() }), h('p', { class: 'muted' }, columns[column].type)] });
   el.addEventListener('pointerdown', (e) => { const p = at(e); if (p && (p[0] !== row || p[1] !== column)) select(p[0], p[1]); }); // drawing again would lose the double click
+  el.addEventListener('mousedown', (e) => { if (!head.contains(e.target as Node) && e.offsetX < el.clientWidth) { e.preventDefault(); el.focus({ preventScroll: true }); } }); // the cell pressed is drawn again, so it would not take the focus
   el.addEventListener('dblclick', (e) => { if (at(e)) attempt(view_); });
   el.addEventListener('contextmenu', (e) => {
     e.preventDefault();
     if (!rows.length || !at(e)) return;
     menu(e.clientX, e.clientY, [
       ...(items?.menu ? [...items.menu(row), null] : []),
-      ...(items ? [] : [{ label: 'Ver el valor completo', key: 'Intro', run: view_ }, null]),
-      { label: 'Copiar el valor', key: 'Ctrl+C', run: () => copy(text()) },
+      ...(items ? [] : [{ label: 'Ver el valor completo', key: keyText('list-open'), run: view_ }, null]),
+      { label: 'Copiar el valor', key: keyText('list-copy'), run: () => copy(text()) },
       { label: 'Copiar la fila como CSV', run: () => copy(csv({ ...data, rows: [rows[row]] })) },
       { label: 'Copiar todo como CSV', run: () => copy(csv(data)) },
     ]);
@@ -186,8 +188,8 @@ export function grid(data: Rows, view?: View, sort?: (name: string) => unknown, 
     const page = Math.max(1, Math.floor(el.clientHeight / ROW) - 2);
     const steps: Record<string, [number, number]> = { ArrowDown: [1, 0], ArrowUp: [-1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1], PageDown: [page, 0], PageUp: [-page, 0], Home: [0, -1e6], End: [0, 1e6] };
     if (steps[e.key]) select(row + steps[e.key][0], column + steps[e.key][1]);
-    else if (e.key === 'Enter') attempt(view_);
-    else if (e.key.toLowerCase() === 'c' && (e.ctrlKey || e.metaKey)) attempt(() => copy(text()));
+    else if (keyIs(e, 'list-open')) attempt(view_);
+    else if (keyIs(e, 'list-copy')) attempt(() => copy(text()));
     else return;
     e.preventDefault();
     e.stopPropagation();

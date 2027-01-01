@@ -2,6 +2,7 @@ import * as monaco from 'monaco-editor';
 import { api, basename, Entry, Library } from './api';
 import { normal, schemes } from './docs';
 import { clientFor } from './lsp';
+import { $s } from './i18n';
 
 /*
  * Libraries appear in the project tree under paths that no real file can have:
@@ -24,7 +25,7 @@ schemes.zip = async (raw) => {
 };
 
 async function load(): Promise<Library[]> {
-  const found = await api.libraries();
+  const found = (await api.libraries()).map((l) => ({ ...l, group: $s(l.group), name: $s(l.name) }));
   const java = await Promise.race([clientFor('java').catch(() => null), new Promise<null>((r) => setTimeout(() => r(null), 1500))]);
   if (java) {
     try {

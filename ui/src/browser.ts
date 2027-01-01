@@ -1,10 +1,12 @@
 import { api, joinPath, project } from './api';
 import { attachBrowser, browserAttached, detachBrowser, onState, state } from './debug';
 import { absolute } from './docs';
+import { commandButton, keyIs } from './commands';
 import { ask, attempt, copy, debounce, dialog, h, iconButton, menu, MenuItem, menuUnder, resizer, toast } from './dom';
 import { hooks } from './lsp';
 import { theme } from './prefs';
 import { closePage, openPageBeside, Page, renamePage, showPage } from './tabs';
+import { $s } from './i18n';
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- the shape depends on each message of Chrome's protocol */
 type Json = any;
@@ -27,7 +29,7 @@ class Chrome {
       if (m.id) {
         const w = this.waiting.get(m.id);
         this.waiting.delete(m.id);
-        if (m.error) w?.reject(new Error(m.error.message)); else w?.resolve(m.result);
+        if (m.error) w?.reject(new Error($s(m.error.message))); else w?.resolve(m.result);
       } else if (m.sessionId) this.pages.get(m.sessionId)?.(m.method, m.params);
       else targets(m.method, m.params);
     };
@@ -175,7 +177,7 @@ class View implements Page {
   private address = h('input', { class: 'web-address', placeholder: 'Dirección, p. ej. localhost:5173', 'aria-label': 'Dirección', spellcheck: 'false', autocomplete: 'off', autocapitalize: 'off' });
   private backButton = iconButton('back', 'Atrás', () => attempt(() => this.travel(-1)));
   private forwardButton = iconButton('forward', 'Adelante', () => attempt(() => this.travel(1)));
-  private reloadButton = iconButton('refresh', 'Recargar (F5)', () => attempt(() => (this.loading ? this.send('Page.stopLoading') : this.reload())));
+  private reloadButton = commandButton('refresh', 'Recargar', 'web-reload', () => attempt(() => (this.loading ? this.send('Page.stopLoading') : this.reload())));
   private sizeButton = h('button', { title: 'Tamaño de la página', onclick: () => this.pickSize() }, 'Ajustar');
   private toolsButton = h('button', { title: 'Herramientas de Chrome: elementos, consola, red… (F12)', 'aria-pressed': 'false', onclick: () => attempt(() => this.toggleTools()) }, 'DevTools');
   private debugButton = iconButton('debug', '', () => attempt(() => this.debug()));
@@ -504,9 +506,9 @@ class View implements Page {
       const key = e.key.toLowerCase();
       if (command && key === 'v') return; // the paste event brings the text
       e.preventDefault();
-      if (e.key === 'F5' || (command && key === 'r')) return attempt(() => this.reload(e.shiftKey || (command && e.key === 'F5')));
-      if (e.key === 'F12' && !e.altKey && !e.shiftKey && !command) return attempt(() => this.toggleTools());
-      if (command && key === 'l') return this.address.focus();
+      if (keyIs(e, 'web-reload') || keyIs(e, 'web-reload-all')) return attempt(() => this.reload(keyIs(e, 'web-reload-all')));
+      if (keyIs(e, 'web-tools')) return attempt(() => this.toggleTools());
+      if (keyIs(e, 'web-address')) return this.address.focus();
       if (this.stopped()) return;
       if (command && (key === 'c' || key === 'x')) {
         const text = this.run<string>(SELECTED);

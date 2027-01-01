@@ -495,9 +495,10 @@ mod tests {
 
     #[test]
     fn custom_artifacts() {
-        let j = jars(CUSTOM, "com.a.b:c:1.0:all, /x/y.jar").unwrap();
+        let own = if cfg!(windows) { r"C:\x\y.jar" } else { "/x/y.jar" };
+        let j = jars(CUSTOM, &format!("com.a.b:c:1.0:all, {own}")).unwrap();
         assert_eq!(j[0].url.as_deref(), Some("https://repo1.maven.org/maven2/com/a/b/c/1.0/c-1.0-all.jar"));
-        assert_eq!(j[1], Jar { path: "/x/y.jar".into(), url: None });
+        assert_eq!(j[1], Jar { path: own.into(), url: None });
         for bad in ["", "a:b", "../x:b:1", "a:b/../c:1", "x.jar"] {
             assert!(jars(CUSTOM, bad).is_err(), "{bad}");
         }

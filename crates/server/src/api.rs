@@ -4,12 +4,14 @@ use axum::{
     extract::{DefaultBodyLimit, Path, Query, State},
     http::{header, StatusCode},
     response::{IntoResponse, Response},
-    routing::{delete, get, post},
+    routing::{delete, get, post, put},
     Json, Router,
 };
+use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::path::PathBuf;
+use tokio::io::AsyncWriteExt;
 
 pub struct Failure(Error);
 
@@ -56,6 +58,11 @@ pub fn routes() -> Router<Shared> {
         .route("/api/file", get(read).put(write))
         .route("/api/image", get(image))
         .route("/api/fs", post(change))
+        .route("/api/upload", put(upload))
+        .route("/api/k8s", post(crate::k8s::ask))
+        .route("/api/cloud", post(crate::cloud::ask))
+        .route("/api/docker", post(crate::docker::ask))
+        .route("/api/agents", post(crate::agents::ask))
         .route("/api/search", post(find))
         .route("/api/replace", post(replace))
         .route("/api/history", get(versions))
@@ -212,17 +219,54 @@ enum Change {
     CreateFile { root: PathBuf, path: String },
     CreateDir { root: PathBuf, path: String },
     Rename { root: PathBuf, path: String, to: String },
+    Copy { from: PathBuf, path: String, root: PathBuf, to: String },
     Delete { root: PathBuf, path: String },
 }
 
 async fn change(Json(c): Json<Change>) -> Reply {
+    if let Change::Copy { from, path, root, to } = c {
+        return blocking(move || files::copy(&from, &path, &root, &to)).await;
+    }
     blocking(move || match c {
+        Change::Copy { .. } => Ok(()),
         Change::CreateFile { root, path } => files::create(&root, &path, false),
         Change::CreateDir { root, path } => files::create(&root, &path, true),
         Change::Rename { root, path, to } => files::rename(&root, &path, &to),
         Change::Delete { root, path } => files::delete(&root, &path),
     })
     .await
+}
+
+#[derive(Deserialize)]
+struct Upload {
+    root: PathBuf,
+    path: String,
+    #[serde(default)]
+    replace: bool,
+}
+
+/// A file from the machine of whoever is in front of the browser, of any size.
+async fn upload(Query(q): Query<Upload>, body: axum::body::Body) -> Reply {
+    let q = std::sync::Arc::new(q);
+    let own = q.clone();
+    let tmp = tokio::task::spawn_blocking(move || files::incoming(&own.root, &own.path, own.replace)).await.map_err(|e| Error::Invalid(e.to_string()))??;
+    // Also when the browser goes away halfway, which drops all this.
+    struct Clean(PathBuf);
+    impl Drop for Clean {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.0);
+        }
+    }
+    let tmp = Clean(tmp);
+    let mut file = tokio::fs::File::create_new(&tmp.0).await.map_err(Error::from)?;
+    let mut parts = body.into_data_stream();
+    while let Some(part) = parts.next().await {
+        let part = part.map_err(|e| Error::Invalid(format!("No ha llegado entero: {e}")))?;
+        file.write_all(&part).await.map_err(Error::from)?;
+    }
+    file.flush().await.map_err(Error::from)?;
+    drop(file);
+    blocking(move || files::receive(&q.root, &q.path, &tmp.0, q.replace)).await
 }
 
 #[derive(Deserialize)]

@@ -51,6 +51,11 @@ const EXTRA: Record<string, { ext: string[]; files?: string[]; line?: string; bl
   fish: { ext: ['.fish'], line: '#', words: 'function end if else for in while switch case set return begin and or not' },
 };
 
+// And those that it knows without saying how a comment is written. `.env` and the like are plain text.
+for (const [id, lineComment, blockComment] of [['plaintext', '#'], ['dockerfile', '#'], ['redis', '#'], ['tcl', '#'], ['restructuredtext', '..'], ['julia', '#', ['#=', '=#']], ['liquid', undefined, ['{% comment %}', '{% endcomment %}']]] as [string, string | undefined, [string, string]?][]) {
+  monaco.languages.setLanguageConfiguration(id, { comments: { lineComment, blockComment } });
+}
+
 const known = new Set(monaco.languages.getLanguages().map((l) => l.id));
 for (const [id, l] of Object.entries(EXTRA)) {
   if (known.has(id)) continue;
@@ -77,44 +82,33 @@ for (const [id, l] of Object.entries(EXTRA)) {
   } as monaco.languages.IMonarchLanguage);
 }
 
-const colors = {
-  dark: { keyword: 'cf8e6d', string: '6aab73', number: '2aacb8', comment: '7a7e85', type: 'c77dbb', tag: 'd5b778', annotation: 'b3ae60', regexp: '42c3d4' },
-  light: { keyword: '0033b3', string: '067d17', number: '1750eb', comment: '8c8c8c', type: '871094', tag: '0033b3', annotation: '9e880d', regexp: '264eff' },
-};
-
-function defineTheme(name: 'dark' | 'light', ui: monaco.editor.IColors) {
-  const c = colors[name];
-  monaco.editor.defineTheme(`ide-${name}`, {
-    base: name === 'dark' ? 'vs-dark' : 'vs',
-    inherit: true,
-    rules: [
-      { token: '', foreground: name === 'dark' ? 'bcbec4' : '080808' },
-      ...Object.entries(c).map(([token, foreground]) => ({ token, foreground })),
-      { token: 'type.identifier', foreground: name === 'dark' ? 'bcbec4' : '000000' },
-      { token: 'attribute.name', foreground: name === 'dark' ? 'bababa' : '174ad4' },
-      { token: 'attribute.value', foreground: c.string },
-      { token: 'string.key.json', foreground: c.type },
-      { token: 'delimiter', foreground: name === 'dark' ? 'bcbec4' : '080808' },
-    ],
-    colors: ui,
-  });
-}
-
-defineTheme('dark', {
-  'editor.background': '#1e1f22', 'editor.foreground': '#bcbec4', 'editorLineNumber.foreground': '#4b5059',
-  'editorLineNumber.activeForeground': '#a1a3ab', 'editor.lineHighlightBackground': '#26282e', 'editor.lineHighlightBorder': '#00000000',
-  'editor.selectionBackground': '#214283', 'editorCursor.foreground': '#ced0d6', 'editorIndentGuide.background1': '#313438',
-  'editorWidget.background': '#2b2d30', 'editorWidget.border': '#43454a', 'editorSuggestWidget.selectedBackground': '#2e436e',
-  'editorHoverWidget.background': '#2b2d30', 'editorGutter.background': '#1e1f22', 'focusBorder': '#3574f0',
-  'diffEditor.insertedTextBackground': '#54915933', 'diffEditor.removedTextBackground': '#c9474733', 'menu.background': '#2b2d30',
-  'peekViewEditor.background': '#25272b', 'peekViewEditorGutter.background': '#25272b', 'peekViewResult.background': '#2b2d30', 'peekViewTitle.background': '#2b2d30', 'peekView.border': '#3574f0',
-  'peekViewResult.selectionBackground': '#2e436e', 'peekViewEditor.matchHighlightBackground': '#3c5078', 'peekViewResult.matchHighlightBackground': '#3c5078',
-});
-defineTheme('light', {
-  'editor.background': '#ffffff', 'editorLineNumber.foreground': '#aeb3c2', 'editorLineNumber.activeForeground': '#767a8a',
-  'editor.lineHighlightBackground': '#f5f8fe', 'editor.lineHighlightBorder': '#00000000', 'editor.selectionBackground': '#a6d2ff',
-  'editorWidget.background': '#f7f8fa', 'editorWidget.border': '#c9ccd6', 'focusBorder': '#3574f0',
-  'peekViewEditor.background': '#f7f9fd', 'peekViewEditorGutter.background': '#f7f9fd', 'peekView.border': '#3574f0',
+// Without a language server that says it, a name before a bracket is a function and one that starts in capitals
+// is a class. Only the lines that are seen are looked at, and the editor already knows what is a text or a comment.
+const NOT_CALLS = new Set('if else elif for foreach while until switch case match when catch except return yield await async with not and or in is as of do def fn func function fun lambda new delete typeof sizeof assert raise throw import from export use class struct enum interface void int long short byte char float double bool boolean string var let const val print unless select where values into join on exists table'.split(' '));
+NOT_CALLS.delete('print');
+const PLAIN = new Set(['markdown', 'plaintext', 'html', 'xml', 'css', 'scss', 'less', 'json', 'yaml', 'ini', 'toml', 'csv', 'sql', 'restructuredtext', 'dockerfile', 'mongo', 'elastic', 'redis']);
+monaco.languages.registerDocumentRangeSemanticTokensProvider('*', {
+  getLegend: () => ({ tokenTypes: ['function', 'class'], tokenModifiers: [] }),
+  provideDocumentRangeSemanticTokens(model, range) {
+    const data: number[] = [];
+    if (PLAIN.has(model.getLanguageId())) return { data: new Uint32Array() };
+    const known = (model as unknown as { tokenization: { getLineTokens(n: number): { findTokenIndexAtOffset(o: number): number; getStandardTokenType(i: number): number } } }).tokenization;
+    let line = 1;
+    for (let n = range.startLineNumber; n <= range.endLineNumber; n++) {
+      const text = model.getLineContent(n);
+      if (text.length > 1000) continue;
+      const tokens = known.getLineTokens(n);
+      let column = 0;
+      for (const m of text.matchAll(/(?<![\w$])([A-Za-z_$][\w$]*)(?=(\s*\()?)/g)) {
+        const kind = m[2] && !NOT_CALLS.has(m[1].toLowerCase()) && !/^[A-Z][a-z]/.test(m[1]) ? 0 : /^[A-Z]\w*[a-z]/.test(m[1]) ? 1 : -1;
+        if (kind < 0 || tokens.getStandardTokenType(tokens.findTokenIndexAtOffset(m.index)) !== 0) continue;
+        data.push(n - line, n === line ? m.index - column : m.index, m[1].length, kind, 0);
+        line = n;
+        column = m.index;
+      }
+    }
+    return { data: new Uint32Array(data) };
+  },
 });
 
 // The consoles of what is not SQL. These are not JavaScript or JSON files, so no language server should look at them.

@@ -257,7 +257,7 @@ pub fn cargo_binary(root: &Path, cwd: &str, args: &[String]) -> Result<String> {
 }
 
 /// Splits a simple command line; enough for commands without shell operators.
-fn split(command: &str) -> Vec<String> {
+pub(crate) fn split(command: &str) -> Vec<String> {
     let (mut out, mut word, mut open, mut quote) = (Vec::new(), String::new(), false, None);
     for c in command.chars() {
         match (quote, c) {
@@ -297,7 +297,8 @@ mod tests {
         assert_eq!(p.launch["program"], json!(root.join("app.py")));
         assert_eq!(for_command(&root, "python3 -m pytest -q", "").unwrap().launch["module"], "pytest");
         let p = for_command(&root, "cargo run --bin x -- 1 2", "").unwrap();
-        assert_eq!((p.build.as_deref(), &p.launch["args"]), (Some("cargo build --bin x"), &json!(["1", "2"])));
+        let build = format!("cargo build {}", ["--bin", "x"].map(run::quote).join(" "));
+        assert_eq!((p.build, &p.launch["args"]), (Some(build), &json!(["1", "2"])));
         assert!(for_command(&root, "make all", "").is_err());
         let p = for_command(&root, "/v/bin/python -u -X dev -O -m flask run", "").unwrap();
         assert_eq!((&p.launch["module"], &p.launch["python"]), (&json!("flask"), &json!(["/v/bin/python", "-X", "dev", "-O"])));

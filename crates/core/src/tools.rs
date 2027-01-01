@@ -39,6 +39,11 @@ const TOOLS: &[(&str, &str, &str, u32, &str)] = &[
     ("rust-analyzer", "Rust: rust-analyzer", "Autocompletado, navegación y errores. Necesita rustup", 40, "rust-analyzer"),
     ("gopls", "Go: gopls", "Autocompletado, navegación y errores. Necesita Go", 30, "gopls"),
     ("dlv", "Go: Delve", "Depurador. Necesita Go", 20, "dlv"),
+    ("kubectl", "Kubernetes: kubectl", "Ver y cambiar lo que hay en un clúster", 55, "kubectl"),
+    ("kubelogin", "Kubernetes: kubelogin", "Entrar en AKS con una cuenta de Azure", 20, "kubelogin"),
+    ("azure", "Azure: az", "Ver y gestionar suscripciones y servicios de Azure. En Linux y Mac necesita Python", 100, "az"),
+    ("aws", "AWS: aws", "Ver y gestionar cuentas y servicios de AWS", 80, "aws"),
+    ("gcloud", "Google Cloud: gcloud", "Ver y gestionar proyectos y servicios de Google Cloud", 100, "gcloud"),
 ];
 
 pub fn data_dir() -> PathBuf {
@@ -52,7 +57,7 @@ pub fn dir() -> PathBuf {
 /// PATH for everything the IDE starts: the user's, then the installed tools.
 pub fn path() -> OsString {
     let own = std::env::var_os("PATH").unwrap_or_default();
-    let base = dir();
+    let (base, home) = (dir(), dirs::home_dir().unwrap_or_default());
     let bins = [
         base.join("pyright/node_modules/.bin"),
         base.join("typescript/node_modules/.bin"),
@@ -60,6 +65,15 @@ pub fn path() -> OsString {
         base.join("clangd/bin"),
         base.join("gopls"),
         base.join("dlv"),
+        base.join("kubectl"),
+        base.join("kubelogin"),
+        base.join(if cfg!(windows) { "azure/bin" } else { "azure/env/bin" }),
+        base.join("aws"),
+        base.join("gcloud/google-cloud-sdk/bin"),
+        // Where the installers of the agents leave them, which may not have existed when this started.
+        home.join(".local/bin"),
+        home.join(".opencode/bin"),
+        dirs::data_local_dir().unwrap_or_default().join("agy/bin"),
     ];
     let all = std::env::split_paths(&own).chain(bins.into_iter().filter(|b| b.is_dir()));
     std::env::join_paths(all).unwrap_or(own)
@@ -223,8 +237,102 @@ fn fill(id: &str, to: &Path) -> Result<()> {
         }
         "gopls" => run("go", &["install", "golang.org/x/tools/gopls@latest"], &[("GOBIN", &to_str)]),
         "dlv" => run("go", &["install", "github.com/go-delve/delve/cmd/dlv@latest"], &[("GOBIN", &to_str)]),
+        "kubectl" => {
+            let (os, cpu) = go_platform();
+            let latest = to.join("latest.txt");
+            curl("https://dl.k8s.io/release/stable.txt", &latest)?;
+            let version = fs::read_to_string(&latest)?.trim().to_owned();
+            let file = if cfg!(windows) { "kubectl.exe" } else { "kubectl" };
+            curl(&format!("https://dl.k8s.io/release/{version}/bin/{os}/{cpu}/{file}"), &to.join(file))?;
+            executable(&to.join(file))
+        }
+        "kubelogin" => {
+            let (mut os, cpu) = go_platform();
+            if os == "windows" {
+                os = "win";
+            }
+            let folder = if os == "win" { format!("bin/windows_{cpu}/") } else { format!("bin/{os}_{cpu}/") };
+            download_zip(&format!("https://github.com/Azure/kubelogin/releases/latest/download/kubelogin-{os}-{cpu}.zip"), to, &folder)?;
+            executable(&to.join(if cfg!(windows) { "kubelogin.exe" } else { "kubelogin" }))
+        }
+        "azure" if cfg!(windows) => download_zip("https://aka.ms/installazurecliwindowszipx64", to, ""),
+        "azure" => {
+            // Microsoft only gives packages for the whole system, or this one of Python.
+            let env = to.join("env");
+            let python = if which("python3").is_some() { "python3" } else { "python" };
+            run(python, &["-m", "venv", &env.to_string_lossy()], &[])?;
+            run(&env.join("bin/pip").to_string_lossy(), &["install", "--no-cache-dir", "--disable-pip-version-check", "azure-cli"], &[])
+        }
+        "aws" if cfg!(windows) => {
+            let msi = to.join("aws.msi");
+            curl("https://awscli.amazonaws.com/AWSCLIV2.msi", &msi)?;
+            // Only takes the files out, which needs no administrator.
+            let out = to.join("out");
+            run("msiexec", &["/a", &msi.to_string_lossy(), "/qn", &format!("TARGETDIR={}", out.display())], &[])?;
+            let Some(from) = find_dir(&out, "aws.exe", 5) else { return invalid("Descarga con un formato inesperado") };
+            for e in fs::read_dir(from)? {
+                let e = e?;
+                fs::rename(e.path(), to.join(e.file_name()))?;
+            }
+            fs::remove_dir_all(out)?;
+            Ok(fs::remove_file(msi)?)
+        }
+        "aws" if cfg!(target_os = "macos") => {
+            let pkg = to.join("aws.pkg");
+            curl("https://awscli.amazonaws.com/AWSCLIV2.pkg", &pkg)?;
+            let out = to.join("out");
+            run("pkgutil", &["--expand-full", &pkg.to_string_lossy(), &out.to_string_lossy()], &[])?;
+            let Some(from) = find_dir(&out, "aws", 6) else { return invalid("Descarga con un formato inesperado") };
+            for e in fs::read_dir(from)? {
+                let e = e?;
+                fs::rename(e.path(), to.join(e.file_name()))?;
+            }
+            fs::remove_dir_all(out)?;
+            Ok(fs::remove_file(pkg)?)
+        }
+        "aws" => {
+            download_zip(&format!("https://awscli.amazonaws.com/awscli-exe-linux-{}.zip", if arm { "aarch64" } else { "x86_64" }), to, "aws/dist")?;
+            executable(&to.join("aws"))
+        }
+        "gcloud" => {
+            let base = "https://dl.google.com/dl/cloudsdk/channels/rapid/downloads/google-cloud-cli";
+            if cfg!(windows) {
+                download_zip(&format!("{base}-windows-x86_64-bundled-python.zip"), to, "")?;
+            } else {
+                download_tar(&format!("{base}-{}-{}.tar.gz", if cfg!(target_os = "macos") { "darwin" } else { "linux" }, if arm { "arm" } else { "x86_64" }), to)?;
+            }
+            // What kubectl needs for the clusters of Google. Without it, everything else works.
+            let bin = to.join("google-cloud-sdk/bin").join(if cfg!(windows) { "gcloud.cmd" } else { "gcloud" });
+            if run(&bin.to_string_lossy(), &["components", "install", "gke-gcloud-auth-plugin", "--quiet"], &[]).is_err() {
+                println!("  No se ha podido instalar gke-gcloud-auth-plugin, que solo hace falta para GKE.");
+            }
+            Ok(())
+        }
         _ => invalid("Herramienta desconocida"),
     }
+}
+
+/// The folder with this file, at most so deep.
+fn find_dir(from: &Path, file: &str, deep: u32) -> Option<PathBuf> {
+    if from.join(file).is_file() {
+        return Some(from.to_path_buf());
+    }
+    if deep == 0 {
+        return None;
+    }
+    fs::read_dir(from).ok()?.flatten().map(|e| e.path()).filter(|p| p.is_dir()).find_map(|p| find_dir(&p, file, deep - 1))
+}
+
+/// How programs written in Go name this system.
+fn go_platform() -> (&'static str, &'static str) {
+    let os = match std::env::consts::OS { "macos" => "darwin", os => os };
+    (os, if cfg!(target_arch = "aarch64") { "arm64" } else { "amd64" })
+}
+
+fn executable(file: &Path) -> Result<()> {
+    #[cfg(unix)]
+    fs::set_permissions(file, std::os::unix::fs::PermissionsExt::from_mode(0o755))?;
+    if file.is_file() { Ok(()) } else { invalid("Descarga con un formato inesperado") }
 }
 
 fn run(program: &str, args: &[&str], env: &[(&str, &str)]) -> Result<()> {

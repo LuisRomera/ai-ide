@@ -1,8 +1,9 @@
 //! Which Python each part of a project uses. In a monorepo every subproject may have its own.
 
 use crate::{invalid, project, relative, resolve, run::quote, tools, Result};
+use regex::Regex;
 use serde::Serialize;
-use std::{collections::HashSet, fs, path::{Path, PathBuf}};
+use std::{collections::{HashMap, HashSet}, fs, path::{Path, PathBuf}};
 
 pub const DEFAULT: &str = if cfg!(windows) { "python" } else { "python3" };
 
@@ -23,12 +24,22 @@ fn chosen(root: &Path, value: &str) -> Option<PathBuf> {
 }
 
 /// The virtual environment closest to a folder: that of its subproject, chosen or found, else the
-/// one chosen for the project, else the one in the project root.
+/// one chosen for the project, else the one in the project root, else the only one there is.
+/// Everything asks here, so that the editor knows what is installed from a terminal.
 pub fn environment(root: &Path, dir: &Path) -> Option<PathBuf> {
     let settings = project::settings(root);
     let own = |d: &Path| settings.pythons.get(&relative(root, d)).filter(|v| !v.is_empty()).map_or_else(|| env_of(d), |v| chosen(root, v));
     let near = dir.ancestors().take_while(|d| *d != root && d.starts_with(root)).find_map(own);
-    near.or_else(|| if settings.python.is_empty() { env_of(root) } else { chosen(root, &settings.python) })
+    near.or_else(|| if settings.python.is_empty() { env_of(root).or_else(|| only(root, own)) } else { chosen(root, &settings.python) })
+}
+
+/// The environment of a subproject when no other has one, unless the root needs packages of its own.
+fn only(root: &Path, own: impl Fn(&Path) -> Option<PathBuf>) -> Option<PathBuf> {
+    if requirements(root).is_some() {
+        return None;
+    }
+    let mut all = subprojects(root).into_iter().filter_map(|d| own(&root.join(d))).collect::<HashSet<_>>().into_iter();
+    all.next().filter(|_| all.next().is_none())
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -89,17 +100,9 @@ pub fn current(root: &Path, dir: &Path) -> Option<Env> {
     interpreter(root, dir).map(|exe| Env::of(root, exe))
 }
 
-/// The one a terminal opens in. At the top of a project whose only environment is that of a
-/// subproject, it is that one.
+/// The one a terminal opens in.
 pub fn for_terminal(root: &Path, dir: &Path) -> Option<Env> {
-    let exe = environment(root, dir).or_else(|| {
-        if dir != root || !project::settings(root).python.is_empty() {
-            return None;
-        }
-        let mut all = subprojects(root).into_iter().filter_map(|d| environment(root, &root.join(d))).collect::<HashSet<_>>().into_iter();
-        all.next().filter(|_| all.next().is_none())
-    });
-    exe.map(|exe| Env::of(root, exe)).filter(|e| e.kind != Kind::System)
+    environment(root, dir).map(|exe| Env::of(root, exe)).filter(|e| e.kind != Kind::System)
 }
 
 /// The folder whose environment a file uses: its subproject, or the project itself.
@@ -183,6 +186,60 @@ pub fn packages(root: &Path, dir: &Path) -> Vec<PathBuf> {
     let Some(env) = environment(root, dir).and_then(|exe| Some(exe.parent()?.parent()?.to_owned())) else { return vec![] };
     let versions = fs::read_dir(env.join("lib")).into_iter().flatten().flatten().map(|e| e.path().join("site-packages"));
     versions.chain([env.join("Lib/site-packages")]).filter(|p| p.is_dir()).collect()
+}
+
+/// A folder with packages installed as links (`pip install -e`), and the names of those.
+/// Setuptools makes them with code that only runs in Python, so nobody else finds them.
+#[derive(Debug, PartialEq)]
+pub struct Linked {
+    pub dir: PathBuf,
+    pub names: Vec<String>,
+}
+
+pub fn linked(packages: &[PathBuf]) -> Vec<Linked> {
+    let pair = Regex::new(r#"(?:'([^']+)'|"([^"]+)"): (?:'([^']+)'|"([^"]+)")"#).unwrap();
+    let mut out: Vec<Linked> = Vec::new();
+    let files = packages.iter().flat_map(|d| fs::read_dir(d).into_iter().flatten().flatten());
+    for e in files.filter(|e| { let n = e.file_name(); let n = n.to_string_lossy(); n.starts_with("__editable__") && n.ends_with("_finder.py") }) {
+        let text = fs::read_to_string(e.path()).unwrap_or_default();
+        let Some(line) = text.lines().find(|l| l.starts_with("MAPPING")) else { continue };
+        for c in pair.captures_iter(line) {
+            let part = |a, b| c.get(a).or(c.get(b)).map_or("", |m| m.as_str());
+            let (name, place) = (part(1, 2), PathBuf::from(part(3, 4).replace(r"\\", r"\")));
+            // `a.b` is `dir/a/b`, or `dir/a/b.py`.
+            let names: Vec<_> = name.split('.').collect();
+            if !place.with_extension("").ends_with(names.iter().collect::<PathBuf>()) {
+                continue;
+            }
+            let Some(dir) = place.ancestors().nth(names.len()).map(Path::to_owned) else { continue };
+            let top = names[0].to_string();
+            match out.iter_mut().find(|l| l.dir == dir) {
+                Some(l) if l.names.contains(&top) => {}
+                Some(l) => l.names.push(top),
+                None => out.push(Linked { dir, names: vec![top] }),
+            }
+        }
+    }
+    out
+}
+
+/// The modules that somebody asked for, by how close they are: 0 for those installed from a folder
+/// of this machine, 1 for the others. What came along with them is not here.
+pub fn asked(packages: &[PathBuf]) -> HashMap<String, u8> {
+    let mut out = HashMap::new();
+    for d in packages.iter().flat_map(|d| fs::read_dir(d).into_iter().flatten().flatten()).map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "dist-info")) {
+        let read = |f: &str| fs::read_to_string(d.join(f)).ok();
+        let near = if read("direct_url.json").is_some_and(|t| t.contains("\"file://")) { 0 } else if d.join("REQUESTED").is_file() { 1 } else { continue };
+        let names: HashSet<String> = match read("top_level.txt") {
+            Some(t) => t.lines().map(String::from).collect(),
+            None => read("RECORD").unwrap_or_default().lines().filter_map(|l| l.split([',', '/']).next()).map(|n| n.trim_end_matches(".py").to_owned()).collect(),
+        };
+        for n in names {
+            let old = out.entry(n).or_insert(near);
+            *old = near.min(*old);
+        }
+    }
+    out
 }
 
 pub fn interpreter(root: &Path, dir: &Path) -> Option<PathBuf> {
@@ -273,6 +330,22 @@ mod tests {
         assert!(is_command("'/a b/.venv/bin/python' -u x.py") && is_command("python3.12 x") && !is_command("pythonista x") && !is_command("npm start"));
     }
 
+    #[test]
+    fn finds_linked_packages() {
+        let t = tempfile::tempdir().unwrap();
+        let r = t.path();
+        let text = |p: &str| r.join(p).to_string_lossy().replace('\\', r"\\");
+        fs::write(r.join("__editable___uno_1_0_finder.py"), format!("import x\nMAPPING: dict[str, str] = {{'uno': '{}', 'dos.tres': '{}', 'suelto': '{}', 'otro': '/x/nada'}}\n", text("lib/uno"), text("lib/dos/tres"), text("src/suelto.py"))).unwrap();
+        assert_eq!(linked(&[r.to_owned()]), [Linked { dir: r.join("lib"), names: vec!["uno".into(), "dos".into()] }, Linked { dir: r.join("src"), names: vec!["suelto".into()] }]);
+        for (d, file, text) in [("a-1", "direct_url.json", r#"{"url": "file:///x"}"#), ("a-1", "top_level.txt", "uno\n"), ("b-1", "REQUESTED", ""), ("b-1", "RECORD", "dos/__init__.py,,\ntres.py,,\n"), ("c-1", "RECORD", "cuatro/a.py,,\n")] {
+            let d = r.join(format!("{d}.dist-info"));
+            fs::create_dir_all(&d).unwrap();
+            fs::write(d.join(file), text).unwrap();
+        }
+        let all = asked(&[r.to_owned()]);
+        assert_eq!((all.get("uno"), all.get("dos"), all.get("tres"), all.get("cuatro")), (Some(&0), Some(&1), Some(&1), None));
+    }
+
     #[cfg(unix)]
     #[test]
     fn environments_can_be_chosen_and_made() {
@@ -284,8 +357,12 @@ mod tests {
             fs::write(r.join(env).join("pyvenv.cfg"), "home = /x\nversion_info = 3.12.4.final.0\n").unwrap();
         }
         fs::write(r.join("api/requirements.txt"), "").unwrap();
-        // The only one there is, but only for a terminal at the top.
-        assert_eq!(environment(r, r), None);
+        // The only one there is, for the editor and for a terminal, unless the project needs its own.
+        fs::write(r.join("requirements.txt"), "").unwrap();
+        assert_eq!((environment(r, r), for_terminal(r, r).is_none()), (None, true));
+        fs::remove_file(r.join("requirements.txt")).unwrap();
+        assert_eq!(environment(r, r), in_env(&r.join("api/.venv")));
+        assert_eq!(environment(r, &r.join("x")), environment(r, r));
         let e = for_terminal(r, r).unwrap();
         assert_eq!((e.kind, e.value.as_str(), e.version.as_str()), (Kind::Venv, "api/.venv", "3.12.4"));
         assert_eq!(available(r).iter().take(2).map(|e| e.value.clone()).collect::<Vec<_>>(), ["otro", "api/.venv"]);

@@ -28,6 +28,15 @@ terminales y su depuración. Clic derecho en la pestaña de un archivo, «Abrir 
 se puede pasar un proyecto entero a otra ventana. F11, o el botón junto a Ajustes, pone la ventana a
 pantalla completa.
 
+## Mover y copiar archivos
+
+En el árbol del proyecto, arrastra archivos o carpetas para moverlos (el aviso permite deshacerlo), o con Ctrl
+(⌥ en Mac) para copiarlos. También se pueden cortar, copiar y pegar con Ctrl/⌘+X, C y V o con el botón derecho,
+incluso entre proyectos. Ctrl/⌘+clic y Mayús+clic eligen varios. Si se arrastran a un editor, se abren en él.
+
+Para traer archivos de tu ordenador al proyecto, arrástralos al árbol, pégalos, o usa «Subir archivos…» del
+menú. Nada se reemplaza sin preguntar, y lo reemplazado va a la papelera.
+
 ## Markdown
 
 Los `.md` se abren con el código a un lado y la vista previa al otro. Los tres botones a la derecha de las
@@ -55,6 +64,36 @@ de Cargo, npm, Maven, Gradle, Go, .NET, CMake, Make y otros.
   [{ "name": "Mi lenguaje", "ext": ["mio"], "run": "mio-compilador {file} -o {out} && {out}" }]
   ```
 
+## Agentes
+
+El icono de las estrellas (Alt+A) abre un panel a la derecha para trabajar con **Claude Code**, **Antigravity**,
+**OpenCode**, cualquier otro agente que hable el Agent Client Protocol (ACP), o **cualquier modelo con su API**. Son los
+mismos programas que se usan en el terminal, con tu cuenta, tus ajustes y tus conversaciones. El que falte se instala
+desde el propio panel, y también se entra en la cuenta desde ahí.
+
+- **Pedir**: Intro envía, Mayús+Intro cambia de línea y Esc para. `@` nombra un archivo, `/` enseña las órdenes del agente y
+  se pueden pegar imágenes. Ctrl+Alt+A pregunta por lo seleccionado en el editor. Lo que se envía mientras trabaja espera
+  su turno.
+- **Cuánto se le deja hacer**, en cada conversación: preguntar cada cambio y cada comando, aceptar los cambios y preguntar
+  los comandos, solo planificar, o todo sin preguntas. Mayús+Tab pasa de uno a otro. Las preguntas enseñan las líneas que
+  cambian, y se puede contestar que no y decir qué hacer en su lugar.
+- **Cambios**: la lista de los archivos que ha tocado la conversación, para compararlos en el editor y aceptarlos o
+  deshacerlos, todos o uno a uno. Lo que cambie un comando no siempre aparece ahí: para eso está Git.
+- **Conversaciones** del proyecto: buscar, seguir, seguir en una copia, cambiar el nombre, borrar y abrir en el terminal.
+  Pueden trabajar varias a la vez; el IDE avisa cuando una pregunta algo o termina.
+- **Modelo, esfuerzo y uso**: se cambian bajo el mensaje. El círculo enseña cuánto contexto está ocupado, en qué, los
+  tokens, el coste y los límites de la cuenta, y permite resumir la conversación para dejar sitio. Cada agente enseña lo
+  que sabe de todo esto: Antigravity y OpenCode dicen menos que Claude Code.
+- **Instrucciones**: `CLAUDE.md` y `AGENTS.md` se abren o se crean al pie de la lista. Si solo hay uno de los dos, el IDE se
+  lo da también a los agentes que no lo leen.
+- **Modelos por API**: Claude, OpenAI, Gemini, OpenRouter, Mistral, DeepSeek, Grok, Groq, Together, Ollama, LM Studio o
+  cualquier dirección compatible con OpenAI o con Claude. El propio IDE les da herramientas para leer, buscar, editar y
+  ejecutar. Las claves se guardan en `agents.json`, en la carpeta de configuración, que solo puede leer tu usuario, y no se
+  mandan al navegador; también se puede escribir `$NOMBRE` para usar una variable de entorno.
+
+Antigravity usa aquí unos ajustes propios, copia de los tuyos, para que pregunte aunque en el terminal lo tengas en
+automático. En el modo sin preguntas un agente puede ejecutar cualquier comando en la máquina donde corre el IDE.
+
 ## Autocompletado, navegación y código de las librerías
 
 Vienen de servidores de lenguaje (LSP). Se instalan desde Ajustes, Lenguajes, o con
@@ -62,8 +101,8 @@ Vienen de servidores de lenguaje (LSP). Se instalan desde Ajustes, Lenguajes, o 
 permisos de administrador: Python, Java, JavaScript y TypeScript, C y C++, Rust y Go. Para otros
 lenguajes, la barra de estado indica qué instalar.
 
-- **Ctrl+clic** o Ctrl+B va a la definición, también dentro de las librerías. Sobre la propia
-  definición, lleva a donde se usa.
+- **Ctrl+clic** (⌘+clic en Mac) o Ctrl+B va a la definición, también dentro de las librerías. Sobre la propia
+  definición, lleva a donde se llama a la función o se crea la clase; si es en varios sitios, enseña la lista para elegir.
 - **Alt+F7** lista los usos; **Ctrl+Alt+H**, quién llama a una función; **Ctrl+H**, quién hereda.
 - **Alt+Intro**, o Ctrl+Intro (⌘+Intro en Mac), importa la clase o función que falta y ofrece los demás
   arreglos. También sale al dejar el ratón encima del nombre subrayado. En Python se elige entre `from x
@@ -84,8 +123,8 @@ El nombre del entorno sale en la barra de estado al abrir un archivo de Python. 
 Archivo, «Entorno de Python…», para elegir otro (`.venv`, conda, poetry, pipenv, pyenv, uv o cualquier
 ruta) o crear uno nuevo con lo que pida `requirements.txt` o `pyproject.toml`. Lo usan el
 autocompletado, Ejecutar, Depurar y los terminales, que se abren ya dentro del entorno (se puede quitar
-en ese mismo cuadro). En un repositorio con varios proyectos, cada carpeta puede tener el suyo. Se
-guarda en `.ai-ide/project.json`.
+en ese mismo cuadro). En un repositorio con varios proyectos, cada carpeta puede tener el suyo; si solo
+una lo tiene, lo usa también el resto. Se guarda en `.ai-ide/project.json`.
 
 ## Depurar
 
@@ -112,6 +151,65 @@ Chromium o Brave instalado, o el que se descarga desde Ajustes, Lenguajes (130 M
 - Si no encuentra el código de la página, elige su carpeta en el menú del navegador.
 - Límites: no hay selectores nativos de color y fecha, ni búsqueda dentro de la página. En algunos
   Linux Chrome no puede aislar las páginas; el IDE avisa, y conviene usarlo solo con sitios de confianza.
+
+## Kubernetes
+
+El icono del timón, a la izquierda (Alt+4). Salen los clústeres del kubeconfig de la máquina donde corre el IDE, minikube
+incluido, y con «+» se añaden otros:
+
+- **Azure (AKS), AWS (EKS) y Google (GKE)**: el IDE busca los clústeres de tu cuenta y configura el acceso. Hace falta
+  `az`, `aws` o `gcloud` en esa máquina; si la sesión ha caducado, ofrece iniciarla en un terminal con una dirección y un código.
+- **Cualquier otro** (OpenShift, Rancher, k3s…): pegando su kubeconfig o indicando el archivo.
+
+Usa `kubectl`, y `kubelogin` en los AKS con cuentas de Microsoft Entra. Si faltan, el IDE los descarga.
+
+- **Listas en directo** de pods, deployments, services, ingresses, configmaps, secrets, volúmenes, nodos, eventos y los
+  demás tipos del clúster, también los que añaden los operadores, con filtro, orden, y uso de CPU y memoria si hay metrics-server.
+- **De cada cosa**: descripción (`describe`), YAML, eventos, y según lo que sea, logs, pods, datos o versiones anteriores.
+- **Logs** de un pod, o de todos los de un deployment, según se escriben: con filtro, hora, pausa y la ejecución anterior.
+- **Cambiar**: escalar, reiniciar, volver a una versión anterior, editar el YAML (enseña las diferencias antes de aplicar, y
+  avisa si alguien lo ha cambiado mientras), crear desde YAML, crear y borrar namespaces, editar configmaps y secrets,
+  lanzar o pausar un cronjob, y vaciar nodos.
+- **Terminal dentro de un pod**, en su pestaña «Terminal» o con el botón de la lista: también desde un deployment, eligiendo
+  contenedor, y se puede pasar al panel de abajo. Y `port-forward`, para abrir un servicio en el navegador del IDE.
+- Con un `.yaml` de Kubernetes abierto, «Aplicar este YAML en Kubernetes…» (Ctrl+Mayús+A) lo comprueba y lo aplica.
+
+Los valores de los secrets están ocultos hasta que se piden. Con el botón derecho, un clúster se puede dejar en **solo
+lectura**: el IDE rechaza entonces cualquier cambio desde el panel. En los que no son locales, los cambios se confirman.
+
+## Docker
+
+El icono de la ballena (Alt+7). Usa el Docker de la máquina donde corre el IDE, y con «+» el de otras, por SSH o por TCP
+con certificados.
+
+- **Listas en directo** de contenedores (con su CPU y memoria), proyectos de Compose, imágenes, volúmenes y redes.
+- **De un contenedor**: logs según se escriben, terminal dentro, procesos, puertos (que se abren en el navegador del IDE),
+  volúmenes y variables, con las que parecen un secreto ocultas.
+- **Hacer**: crear, arrancar, parar, pausar, reiniciar, cambiar el nombre, arrancar solo y borrar contenedores; bajar, subir,
+  etiquetar y borrar imágenes, y ver sus capas; crear y borrar volúmenes y redes; y liberar espacio, viendo antes cuánto.
+- **Compose**: levantar, construir, parar y quitar un proyecto, y ver juntos los logs de todos sus contenedores.
+- Con el botón derecho en un `compose.yaml` o en un `Dockerfile`, levantarlo o construir la imagen.
+
+## Azure, AWS y Google Cloud
+
+El icono de la nube (Alt+8). Cada nube se usa con su propio programa, `az`, `aws` o `gcloud`. Si falta, el IDE lo
+descarga. La sesión se inicia en un terminal, con una dirección y un código, y la guarda ese programa: el IDE no ve la
+contraseña ni las claves.
+
+- **Cuentas**: las suscripciones de Azure, los perfiles de AWS con su región y los proyectos de Google Cloud. Se puede elegir
+  la de siempre y dejar cualquiera en **solo lectura**.
+- **De la cuenta**: gasto del mes, presupuestos, permisos, límites, actividad, y en Azure también directivas, bloqueos y
+  servicios activados.
+- **Servicios**: máquinas, funciones, contenedores, Kubernetes, almacenamiento, bases de datos, redes, DNS, colas, secretos,
+  alarmas, logs, IA… Unos 50 o 70 de cada nube, con sus acciones. Lo escrito en «Buscar un servicio» los encuentra.
+- **Un clúster** de AKS, EKS o GKE se abre en el panel de Kubernetes.
+- **Cualquier otra orden** ejecuta lo que no esté en el panel, con la cuenta elegida.
+
+Antes de cambiar algo se enseña la orden que se va a ejecutar, y para borrar hay que escribir el nombre. Los secretos no se
+ven hasta que se piden y nunca van en la línea de órdenes, que otros usuarios de la máquina podrían leer. Las listas se
+releen cada minuto y después de cada cambio, salvo la del gasto: AWS cobra 0,01 dólares por cada consulta.
+
+Las tablas de servicios están en `crates/core/src/cloud/*.txt`; para añadir uno basta con escribir sus líneas.
 
 ## Bases de datos y mensajería
 
@@ -141,9 +239,35 @@ pestaña con el contenido:
 
 ## Atajos
 
-Siguen los de IntelliJ y se pueden cambiar en Ajustes, Atajos. Ayuda, Atajos de teclado los lista
-todos, y Ctrl+Mayús+A busca cualquier acción. El navegador se reserva algunos (Ctrl+W, Ctrl+T, Ctrl+N);
-en la app de escritorio funcionan.
+Siguen los de IntelliJ. Ctrl+Mayús+A busca cualquier acción por su nombre. En Ajustes, Atajos, se
+cambian todos, también los del editor, las listas, el árbol y el navegador: cada acción admite varios,
+vale pulsar dos veces Mayús, Ctrl o Alt, y se avisa si la tecla ya la usa otra. El navegador se reserva
+algunos (Ctrl+W, Ctrl+T, Ctrl+N); en la app de escritorio funcionan. En un terminal, Ctrl o Alt con una
+letra son del terminal.
+
+Para comentar: Ctrl+/ la línea o las líneas elegidas, Ctrl+Alt+/ el párrafo entero y Ctrl+Mayús+/ la
+selección como bloque. Con teclado español, donde la barra está en Mayús+7, vale Ctrl+Mayús+7 y Ctrl+Alt+7.
+
+## Temas
+
+En Ajustes, Apariencia, se elige el tema, o uno para cuando el sistema está oscuro y otro para cuando
+está claro. Oscuros: Oscuro, Dracula, Catppuccin Mocha, Tokyo Night, One Dark Pro, Nord, Gruvbox, Rosé
+Pine, Rojo sangre y Satánico. Claros: Claro, GitHub Light y Solarized Light.
+
+En Ver, Temas de color, está el editor: cambia todos los colores de la interfaz, el código, Git y el
+terminal, o saca un tema entero de unos pocos colores. Un tema se exporta a un archivo, y se importan
+los exportados y los de VS Code.
+
+## Idiomas
+
+La interfaz está en español, inglés, francés, alemán y portugués. Usa el del navegador, y se cambia en
+Ajustes, Apariencia.
+
+Idioma, temas y atajos se guardan en cada navegador.
+
+El código se escribe en español. Al compilar, `ui/i18n/plugin.ts` busca cada texto en los catálogos
+`ui/i18n/*.json`; uno que falte se queda en español. Para añadir un idioma, crea su catálogo y ponlo en
+`plugin.ts`, `ui/src/i18n.ts` y `ui/src/boot.ts`.
 
 ## Instalar en Mac (Apple Silicon)
 

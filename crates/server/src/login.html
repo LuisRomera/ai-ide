@@ -22,4 +22,24 @@
   <button>Entrar</button>
   <p class="error" role="alert">{{error}}</p>
 </form>
+<script>
+  // Spanish is what is written; the others come from here. What the user chose in the settings wins.
+  const TEXTS = {
+    en: ['Type the access token. On the server machine, <code>ai-ide url</code> shows it.', 'Access token', 'Sign in', 'The token is not correct.'],
+    fr: ["Saisissez le jeton d'accès. Sur la machine du serveur, <code>ai-ide url</code> l'affiche.", "Jeton d'accès", 'Entrer', "Le jeton n'est pas correct."],
+    de: ['Zugangstoken eingeben. Auf dem Server zeigt es <code>ai-ide url</code>.', 'Zugangstoken', 'Anmelden', 'Das Token ist nicht korrekt.'],
+    pt: ['Digite o token de acesso. Na máquina do servidor, <code>ai-ide url</code> o mostra.', 'Token de acesso', 'Entrar', 'O token não está correto.'],
+  };
+  let chosen;
+  try { const saved = JSON.parse(localStorage.getItem('ai-ide.prefs')); chosen = saved && (saved.language ?? 'es'); } catch {}
+  const known = chosen && chosen !== 'auto' ? chosen : navigator.languages.map((l) => l.slice(0, 2).toLowerCase()).find((l) => l in TEXTS || ['es', 'ca', 'gl', 'eu'].includes(l)) ?? 'en';
+  if (known in TEXTS) {
+    const [say, name, enter, wrong] = TEXTS[known], $ = (q) => document.querySelector(q);
+    document.documentElement.lang = known;
+    $('form p').innerHTML = say;
+    $('input').ariaLabel = name;
+    $('button').textContent = enter;
+    if ($('.error').textContent) $('.error').textContent = wrong;
+  }
+</script>
 </html>

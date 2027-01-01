@@ -3,26 +3,20 @@ import { ILink, Terminal } from '@xterm/xterm';
 import '@xterm/xterm/css/xterm.css';
 import { api, joinPath, TermInfo } from './api';
 import { attempt, h, icon, iconButton } from './dom';
-import { onPrefs, prefs, theme } from './prefs';
+import { look, onPrefs, prefs } from './prefs';
 import { openFile } from './tabs';
+import { $s } from './i18n';
 
-const THEMES = {
-  dark: {
-    background: '#1e1f22', foreground: '#bcbec4', cursor: '#ced0d6', selectionBackground: '#214283',
-    black: '#3b3f46', red: '#f0524f', green: '#5c962c', yellow: '#c9a227', blue: '#3993d4', magenta: '#a771bf', cyan: '#00a3a3', white: '#bcbec4',
-    brightBlack: '#6f737a', brightRed: '#ff6b68', brightGreen: '#7cbf4f', brightYellow: '#e5bf00', brightBlue: '#56a8f5', brightMagenta: '#c77dbb', brightCyan: '#42c3d4', brightWhite: '#ffffff',
-  },
-  light: {
-    background: '#ffffff', foreground: '#080808', cursor: '#080808', selectionBackground: '#a6d2ff',
-    black: '#000000', red: '#c7222d', green: '#067d17', yellow: '#8a6500', blue: '#0033b3', magenta: '#871094', cyan: '#00627a', white: '#6c707e',
-    brightBlack: '#5a5d6b', brightRed: '#db3b4b', brightGreen: '#1f8a3b', brightYellow: '#946b00', brightBlue: '#1750eb', brightMagenta: '#a43bb0', brightCyan: '#007e8a', brightWhite: '#080808',
-  },
+export const colors = () => {
+  const c = look().colors;
+  const named = (from: string, to: string) => Object.fromEntries(['Black', 'Red', 'Green', 'Yellow', 'Blue', 'Magenta', 'Cyan', 'White'].map((n) => [to ? `${to}${n}` : n.toLowerCase(), c[`${from}-${n.toLowerCase()}`]]));
+  return { background: c.bg, foreground: c['code-text'], cursor: c['edit-cursor'], selectionBackground: c['edit-selection'], ...named('term', ''), ...named('term-bright', 'bright') };
 };
 
 let openLink: (url: string) => unknown = () => {};
 export const setOpenLink = (f: typeof openLink) => { openLink = f; };
 
-class Session {
+export class Session {
   readonly term = new Terminal({ fontFamily: "'JetBrains Mono Variable', monospace", allowProposedApi: false, cursorBlink: true, scrollback: 10_000 });
   readonly fit = new FitAddon();
   readonly body = h('div', { class: 'term-body', hidden: true });
@@ -40,7 +34,7 @@ class Session {
       onclick: () => activate(this),
       onkeydown: (e: KeyboardEvent) => { if (e.key === 'Enter') activate(this); },
       onauxclick: (e: MouseEvent) => { if (e.button === 1) remove(this); },
-    }, icon(info.command ? 'run' : 'terminal'), h('span', { class: 'name' }, info.title),
+    }, icon(info.command ? 'run' : 'terminal'), h('span', { class: 'name' }, $s(info.title)),
       iconButton('close', `Cerrar ${info.title}`, (e) => { e.stopPropagation(); remove(this); }));
     this.tab.classList.toggle('running', this.running && !!info.command);
     this.term.loadAddon(this.fit);
@@ -121,7 +115,7 @@ class Session {
   }
 
   restyle() {
-    this.term.options.theme = THEMES[theme()];
+    this.term.options.theme = colors();
     this.term.options.fontSize = prefs.fontSize;
   }
   resize() { if (!this.body.hidden && this.body.offsetHeight > 20) this.fit.fit(); }
@@ -149,7 +143,17 @@ export const setShowTerminals = (f: () => void) => { show = f; };
 const update = () => onRunning.forEach((f) => f());
 
 new ResizeObserver(() => current?.resize()).observe(bodies);
-onPrefs.push(() => sessions.forEach((s) => { s.restyle(); s.resize(); }));
+const apart = new Set<Session>();
+onPrefs.push(() => [...sessions, ...apart].forEach((s) => { s.restyle(); s.resize(); }));
+
+/** A terminal that is not in the panel of terminals. */
+export function alone(info: TermInfo) {
+  const s = new Session(info);
+  s.body.hidden = false;
+  apart.add(s);
+  /** `keep`: it goes on in the server, to be shown in another place. */
+  return { session: s, close: (keep = false) => { apart.delete(s); s.dispose(); if (!keep) attempt(() => api.closeTerm(info.id)); } };
+}
 
 function add(info: TermInfo) {
   const s = new Session(info);

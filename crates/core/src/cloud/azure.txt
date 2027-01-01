@@ -1,0 +1,464 @@
+# Suscripción
+group | Grupos de recursos | grupo de recursos | group list
+  vars name=name id=id
+  cols Estado=properties.provisioningState; Región=location; Etiquetas=tags
+  show group show -n {name}
+  new Crear un grupo | group create -n <Nombre> -l <Región=westeurope>
+  do Cambiar las etiquetas | tag update --resource-id {id} --operation Replace --tags <Etiquetas?clave=valor+>
+  do Bloquear para que no se borre | lock create -n <Nombre=no-borrar> --lock-type CanNotDelete -g {name}
+  tab Plantilla | group export -n {name}
+  del Borrar el grupo con todo lo que tiene | group delete -n {name} --yes --no-wait
+groupitem < group | Recursos | recurso | resource list -g {up.name}
+  vars name=name id=id
+  cols Tipo=type; Región=location; Etiquetas=tags
+  show resource show --ids {id}
+  do Cambiar las etiquetas | tag update --resource-id {id} --operation Replace --tags <Etiquetas?clave=valor+>
+  del Borrar | resource delete --ids {id}
+deployment < group | Despliegues | despliegue | deployment group list -g {up.name}
+  vars name=name id=id created=properties.timestamp
+  cols Estado=properties.provisioningState; Duración=properties.duration
+  show deployment group show -g {up.name} -n {name}
+  tab Pasos | deployment operation group list -g {up.name} -n {name}
+resource | Todos los recursos | recurso | resource list
+  vars name=name id=id
+  cols Tipo=type; Grupo=resourceGroup; Región=location; Etiquetas=tags
+  show resource show --ids {id}
+  do Cambiar las etiquetas | tag update --resource-id {id} --operation Replace --tags <Etiquetas?clave=valor+>
+  do Llevar a otro grupo | resource move --ids {id} --destination-group <Grupo de recursos>
+  del Borrar | resource delete --ids {id}
+cost! | Gasto de este mes | gasto | rest --method post --url https://management.azure.com/subscriptions/{account}/providers/Microsoft.CostManagement/query?api-version=2023-11-01 --body '{"type":"ActualCost","timeframe":"MonthToDate","dataset":{"granularity":"None","aggregation":{"totalCost":{"name":"Cost","function":"Sum"}},"grouping":[{"type":"Dimension","name":"ServiceName"}]}}' | properties.rows[]
+  vars name=1 id=1
+  cols #Gasto=0; Moneda=2
+budget | Presupuestos | presupuesto | consumption budget list
+  vars name=name id=id
+  cols #Importe=amount; #Gastado=currentSpend.amount; Moneda=currentSpend.unit; Periodo=timeGrain
+  show consumption budget show --budget-name {name}
+  new Crear un presupuesto | consumption budget create --budget-name <Nombre> --amount <Importe> --category cost --time-grain <Periodo:monthly,quarterly,annually> --start-date <Desde={month}> --end-date <Hasta?2030-12-31>
+  del Borrar | consumption budget delete --budget-name {name}
+provider | Servicios activados | proveedor de recursos | provider list
+  vars name=namespace id=namespace
+  cols Estado=registrationState; Alta=registrationPolicy
+  show provider show -n {name}
+  do Activar en la suscripción | provider register -n {name}
+  do Desactivar | provider unregister -n {name}
+role | Permisos | permiso | role assignment list --all --include-inherited
+  vars name=principalName|principalId id=id
+  cols Función=roleDefinitionName; Tipo=principalType; Ámbito=scope
+  new Dar un permiso | role assignment create --assignee <Usuario, grupo o aplicación> --role <Función:Reader,Contributor,Owner,User Access Administrator> --scope <Ámbito=/subscriptions/{account}>
+  del Quitar el permiso | role assignment delete --ids {id}
+roledef | Funciones | función | role definition list
+  vars name=roleName id=name
+  cols Tipo=roleType; Descripción=description
+  show role definition list --name {id}
+lock | Bloqueos | bloqueo | lock list
+  vars name=name id=id
+  cols Tipo=level; Grupo=resourceGroup; Notas=notes
+  new Bloquear la suscripción | lock create -n <Nombre=no-borrar> --lock-type <Tipo:CanNotDelete,ReadOnly>
+  del Quitar | lock delete --ids {id}
+policy | Directivas | directiva | policy assignment list
+  vars name=displayName|name id=id key=name
+  cols Ámbito=scope; Obliga=enforcementMode
+  show policy assignment show -n {key} --scope {scope}
+  vars scope=scope
+usage | Límites de cómputo | límite | vm list-usage -l <Región=westeurope>
+  vars name=localName id=name.value
+  cols #En uso=currentValue; #Límite=limit
+activity | Registro de actividad | suceso | monitor activity-log list --offset <Desde hace:1d,6h,1h,3d,7d> --max-events 300
+  vars name=operationName.localizedValue id=eventDataId created=eventTimestamp
+  cols Estado=status.value; Quién=caller; Recurso=resourceId~; Grupo=resourceGroupName
+advisor | Recomendaciones | recomendación | advisor recommendation list
+  vars name=shortDescription.problem id=id
+  cols Categoría=category; Importancia=impact; Recurso=impactedValue; Solución=shortDescription.solution
+
+# Cómputo
+vm | Máquinas virtuales | máquina virtual | vm list -d
+  vars name=name id=id group=resourceGroup
+  cols Estado=powerState; Tamaño=hardwareProfile.vmSize; Sistema=storageProfile.osDisk.osType; IP pública=publicIps; IP=privateIps; Grupo=resourceGroup; Región=location
+  show vm show -d --ids {id}
+  do Arrancar | vm start --ids {id} --no-wait
+  do Parar y dejar de pagar (deallocate) | vm deallocate --ids {id} --no-wait
+  do Reiniciar | vm restart --ids {id} --no-wait
+  do Apagar, siguiendo pagando | vm stop --ids {id} --no-wait
+  do Cambiar el tamaño | vm resize --ids {id} --size <Tamaño?Standard_B2s>
+  do! Ejecutar una orden dentro (Linux) | vm run-command invoke --ids {id} --command-id RunShellScript --scripts <Orden>
+  do Abrir un puerto | vm open-port --ids {id} --port <Puerto> --priority <Prioridad=900>
+  tab Métricas de CPU | monitor metrics list --resource {id} --metric "Percentage CPU" --interval PT5M
+  tab Arranque | vm boot-diagnostics get-boot-log --ids {id}
+  new Crear una máquina | vm create -g <Grupo de recursos> -n <Nombre> --image <Imagen=Ubuntu2404> --size <Tamaño=Standard_B1s> --admin-username <Usuario=azureuser> --generate-ssh-keys
+  del Borrar | vm delete --ids {id} --yes
+vmss | Conjuntos de máquinas | conjunto | vmss list
+  vars name=name id=id group=resourceGroup
+  cols Estado=provisioningState; Tamaño=sku.name; #Máquinas=sku.capacity; Grupo=resourceGroup; Región=location
+  show vmss show -n {name} -g {group}
+  do Cambiar cuántas hay | vmss scale --ids {id} --new-capacity <Máquinas>
+  do Arrancar | vmss start --ids {id} --no-wait
+  do Parar | vmss deallocate -n {name} -g {group} --no-wait
+  del Borrar | vmss delete --ids {id}
+webapp | App Service | aplicación | webapp list
+  vars name=name id=id group=resourceGroup
+  cols Estado=state; Dirección=defaultHostName; Entorno=siteConfig.linuxFxVersion; Grupo=resourceGroup; Región=location
+  show webapp show --ids {id}
+  follow Logs | webapp log tail -n {name} -g {group}
+  tab Configuración | webapp config show -n {name} -g {group}
+  do Arrancar | webapp start --ids {id}
+  do Parar | webapp stop --ids {id}
+  do Reiniciar | webapp restart --ids {id}
+  do Guardar los logs (hace falta para verlos) | webapp log config -n {name} -g {group} --application-logging filesystem --web-server-logging filesystem
+  do Desplegar un zip | webapp deploy -n {name} -g {group} --src-path <Archivo zip> --type zip
+  term Terminal dentro | webapp ssh -n {name} -g {group}
+  vars host=defaultHostName
+  web https://{host}
+  new Crear una aplicación | webapp create -g <Grupo de recursos> -p <Plan> -n <Nombre> --runtime <Entorno?PYTHON:3.13>
+  del Borrar | webapp delete --ids {id}
+webset < webapp | Variables | variable | webapp config appsettings list -n {up.name} -g {up.group}
+  vars name=name id=name
+  cols ?Valor=value
+  new Añadir o cambiar | webapp config appsettings set -n {up.name} -g {up.group} --settings <!Variables?CLAVE=valor+>
+  do Cambiar | webapp config appsettings set -n {up.name} -g {up.group} --settings {name}=<!Valor>
+  del Quitar | webapp config appsettings delete -n {up.name} -g {up.group} --setting-names {name}
+webslot < webapp | Ranuras | ranura | webapp deployment slot list -n {up.name} -g {up.group}
+  vars name=name id=id
+  cols Estado=state; Dirección=defaultHostName
+  new Crear | webapp deployment slot create -n {up.name} -g {up.group} --slot <Nombre>
+  do Pasar a producción | webapp deployment slot swap -n {up.name} -g {up.group} --slot {name}
+functionapp | Functions | aplicación de funciones | functionapp list
+  vars name=name id=id group=resourceGroup host=defaultHostName
+  cols Estado=state; Dirección=defaultHostName; Entorno=siteConfig.linuxFxVersion; Grupo=resourceGroup; Región=location
+  show functionapp show --ids {id}
+  tab Configuración | functionapp config show -n {name} -g {group}
+  follow Logs | webapp log tail -n {name} -g {group}
+  do Arrancar | functionapp start --ids {id}
+  do Parar | functionapp stop --ids {id}
+  do Reiniciar | functionapp restart --ids {id}
+  web https://{host}
+  del Borrar | functionapp delete --ids {id}
+function < functionapp | Funciones | función | functionapp function list -n {up.name} -g {up.group}
+  vars name=name~ id=id
+  cols Lenguaje=language; Desactivada=isDisabled; Dirección=invokeUrlTemplate
+funset < functionapp | Variables | variable | functionapp config appsettings list -n {up.name} -g {up.group}
+  vars name=name id=name
+  cols ?Valor=value
+  new Añadir o cambiar | functionapp config appsettings set -n {up.name} -g {up.group} --settings <!Variables?CLAVE=valor+>
+  del Quitar | functionapp config appsettings delete -n {up.name} -g {up.group} --setting-names {name}
+plan | Planes de App Service | plan | appservice plan list
+  vars name=name id=id group=resourceGroup
+  cols Nivel=sku.name; #Máquinas=sku.capacity; #Aplicaciones=numberOfSites; Grupo=resourceGroup; Región=location
+  show appservice plan show --ids {id}
+  do Cambiar el nivel | appservice plan update --ids {id} --sku <Nivel?B1 o P1V3>
+  new Crear un plan | appservice plan create -g <Grupo de recursos> -n <Nombre> --sku <Nivel=B1> --is-linux
+  del Borrar | appservice plan delete --ids {id} --yes
+containerapp | Container Apps | aplicación | containerapp list
+  vars name=name id=id group=resourceGroup host=properties.configuration.ingress.fqdn
+  cols Estado=properties.runningStatus; Dirección=properties.configuration.ingress.fqdn; Imagen=properties.template.containers[].image; Grupo=resourceGroup; Región=location
+  show containerapp show --ids {id}
+  follow Logs | containerapp logs show -n {name} -g {group} --follow --tail 100 --format text
+  term Terminal dentro | containerapp exec -n {name} -g {group}
+  tab Revisiones | containerapp revision list -n {name} -g {group}
+  do Cambiar la imagen | containerapp update -n {name} -g {group} --image <Imagen>
+  do Escalar | containerapp update -n {name} -g {group} --min-replicas <Mínimo=0> --max-replicas <Máximo=3>
+  web https://{host}
+  del Borrar | containerapp delete --ids {id} --yes
+container | Container Instances | grupo de contenedores | container list
+  vars name=name id=id group=resourceGroup
+  cols Estado=provisioningState; Imagen=containers[].image; IP=ipAddress.ip; Grupo=resourceGroup; Región=location
+  show container show --ids {id}
+  follow Logs | container logs -n {name} -g {group} --follow
+  term Terminal dentro | container exec -n {name} -g {group} --exec-command /bin/sh
+  do Arrancar | container start -n {name} -g {group} --no-wait
+  do Parar | container stop -n {name} -g {group}
+  do Reiniciar | container restart -n {name} -g {group} --no-wait
+  del Borrar | container delete --ids {id} --yes
+aks | Kubernetes (AKS) | clúster | aks list
+  vars name=name id=id group=resourceGroup
+  cols Estado=powerState.code; Versión=kubernetesVersion; #Nodos=agentPoolProfiles[].count; Grupo=resourceGroup; Región=location
+  show aks show -n {name} -g {group}
+  vars region=location
+  k8s aks
+  do Arrancar | aks start -n {name} -g {group} --no-wait
+  do Parar | aks stop -n {name} -g {group} --no-wait
+  tab Versiones a las que puede pasar | aks get-upgrades -n {name} -g {group}
+  do Pasar a otra versión | aks upgrade -n {name} -g {group} --kubernetes-version <Versión> --yes --no-wait
+  del Borrar | aks delete -n {name} -g {group} --yes --no-wait
+nodepool < aks | Grupos de nodos | grupo de nodos | aks nodepool list --cluster-name {up.name} -g {up.group}
+  vars name=name id=id
+  cols Estado=powerState.code; Tamaño=vmSize; #Nodos=count; Versión=currentOrchestratorVersion; Modo=mode
+  show aks nodepool show --cluster-name {up.name} -g {up.group} -n {name}
+  do Escalar | aks nodepool scale --cluster-name {up.name} -g {up.group} -n {name} --node-count <Nodos> --no-wait
+  del Borrar | aks nodepool delete --cluster-name {up.name} -g {up.group} -n {name} --no-wait
+acr | Registros de contenedores | registro | acr list
+  vars name=name id=id group=resourceGroup
+  cols Dirección=loginServer; Nivel=sku.name; Grupo=resourceGroup; Región=location
+  show acr show -n {name}
+  term Iniciar sesión en Docker | acr login -n {name}
+  tab Uso | acr show-usage -n {name}
+  new Crear un registro | acr create -g <Grupo de recursos> -n <Nombre> --sku <Nivel:Basic,Standard,Premium>
+  del Borrar | acr delete -n {name} --yes
+acrrepo < acr | Imágenes | imagen | acr repository list -n {up.name}
+  vars name=@ id=@
+  show acr repository show -n {up.name} --repository {name}
+  del Borrar | acr repository delete -n {up.name} --repository {name} --yes
+acrtag < acrrepo | Versiones | versión | acr repository show-tags -n {up.up.name} --repository {up.name} --detail --orderby time_desc
+  vars name=name id=name created=createdTime
+  cols Digest=digest
+  del Borrar | acr repository delete -n {up.up.name} --image {up.name}:{name} --yes
+disk | Discos | disco | rest --method get --url https://management.azure.com/subscriptions/{account}/providers/Microsoft.Compute/disks?api-version=2024-03-02 | value[]
+  vars name=name id=id created=properties.timeCreated
+  cols Estado=properties.diskState; #GB=properties.diskSizeGB; Tipo=sku.name; Lo usa=managedBy~; Grupo=id:-5; Región=location
+  show disk show --ids {id}
+  do Ampliar | disk update --ids {id} --size-gb <GB>
+  del Borrar | disk delete --ids {id} --yes
+snapshot | Instantáneas | instantánea | snapshot list
+  vars name=name id=id created=timeCreated
+  cols #GB=diskSizeGb|diskSizeGB; Grupo=resourceGroup; Región=location
+  show snapshot show --ids {id}
+  del Borrar | snapshot delete --ids {id}
+
+# Datos
+storage | Cuentas de almacenamiento | cuenta de almacenamiento | storage account list
+  vars name=name id=id group=resourceGroup created=creationTime
+  cols Estado=statusOfPrimary; Tipo=kind; Copias=sku.name; Pública=allowBlobPublicAccess; Grupo=resourceGroup; Región=primaryLocation
+  show storage account show --ids {id}
+  tab Claves de acceso | storage account keys list -n {name} -g {group}
+  tab Cadena de conexión | storage account show-connection-string -n {name} -g {group}
+  do Cambiar una clave por otra nueva | storage account keys renew -n {name} -g {group} --key <Clave:primary,secondary>
+  new Crear una cuenta | storage account create -g <Grupo de recursos> -n <Nombre> -l <Región=westeurope> --sku <Copias:Standard_LRS,Standard_ZRS,Standard_GRS,Premium_LRS>
+  del Borrar | storage account delete --ids {id} --yes
+blobc < storage | Blobs | contenedor | storage container list --account-name {up.name} --auth-mode <Entrar con:key,login>
+  vars name=name id=name
+  cols Acceso=properties.publicAccess; Cambiado=@properties.lastModified
+  new Crear un contenedor | storage container create --account-name {up.name} -n <Nombre>
+  del Borrar | storage container delete --account-name {up.name} -n {name}
+blob < blobc | Archivos | archivo | storage blob list --account-name {up.up.name} -c {up.name} --num-results 1000 [--prefix <Empieza por>] --auth-mode <Entrar con:key,login>
+  vars name=name id=name
+  cols %Tamaño=properties.contentLength; Tipo=properties.contentSettings.contentType; Cambiado=@properties.lastModified; Nivel=properties.blobTier
+  term Bajar | storage blob download --account-name {up.up.name} -c {up.name} -n {name} -f <Guardar en={project}/{base}>
+  new Subir un archivo | storage blob upload --account-name {up.up.name} -c {up.name} -f <Archivo={project}/> [-n <Nombre>]
+  del Borrar | storage blob delete --account-name {up.up.name} -c {up.name} -n {name}
+share < storage | Archivos compartidos | recurso compartido | storage share-rm list --storage-account {up.name} -g {up.group}
+  vars name=name id=id
+  cols #GB=shareQuota; Nivel=accessTier; Cambiado=@lastModifiedTime
+  new Crear | storage share-rm create --storage-account {up.name} -g {up.group} -n <Nombre> --quota <GB=5>
+  del Borrar | storage share-rm delete --ids {id} --yes
+queue < storage | Colas | cola | storage queue list --account-name {up.name} --auth-mode <Entrar con:key,login>
+  vars name=name id=name
+  new Crear | storage queue create --account-name {up.name} -n <Nombre>
+  tab Ver mensajes sin sacarlos | storage message peek --account-name {up.name} -q {name} --num-messages 32
+  del Borrar | storage queue delete --account-name {up.name} -n {name}
+table < storage | Tablas | tabla | storage table list --account-name {up.name} --auth-mode <Entrar con:key,login>
+  vars name=name id=name
+  tab Primeras filas | storage entity query --account-name {up.name} -t {name} --num-results 100
+  del Borrar | storage table delete --account-name {up.name} -n {name}
+sql | SQL Server | servidor | sql server list
+  vars name=name id=id group=resourceGroup
+  cols Estado=state; Dirección=fullyQualifiedDomainName; Administrador=administratorLogin; Grupo=resourceGroup; Región=location
+  show sql server show --ids {id}
+  tab Cortafuegos | sql server firewall-rule list -s {name} -g {group}
+  do Dejar entrar a una IP | sql server firewall-rule create -s {name} -g {group} -n <Nombre> --start-ip-address <Desde> --end-ip-address <Hasta>
+  do Cambiar la contraseña | sql server update --ids {id} --admin-password <!Contraseña>
+  del Borrar | sql server delete --ids {id} --yes
+sqldb < sql | Bases de datos | base de datos | sql db list -s {up.name} -g {up.group}
+  vars name=name id=id created=creationDate
+  cols Estado=status; Nivel=currentServiceObjectiveName; %Máximo=maxSizeBytes; Redundancia=requestedBackupStorageRedundancy
+  show sql db show --ids {id}
+  tab Cadena de conexión | sql db show-connection-string -s {up.name} -n {name} -c ado.net
+  do Cambiar el nivel | sql db update --ids {id} --service-objective <Nivel?S0 o GP_S_Gen5_1>
+  new Crear | sql db create -s {up.name} -g {up.group} -n <Nombre> --service-objective <Nivel=Basic>
+  del Borrar | sql db delete --ids {id} --yes
+postgres | PostgreSQL | servidor | postgres flexible-server list
+  vars name=name id=id group=resourceGroup
+  cols Estado=state; Versión=version; Tamaño=sku.name; Dirección=fullyQualifiedDomainName; Grupo=resourceGroup; Región=location
+  show postgres flexible-server show --ids {id}
+  tab Bases de datos | postgres flexible-server db list -s {name} -g {group}
+  tab Ajustes | postgres flexible-server parameter list -s {name} -g {group}
+  do Arrancar | postgres flexible-server start --ids {id}
+  do Parar | postgres flexible-server stop --ids {id}
+  do Reiniciar | postgres flexible-server restart --ids {id}
+  del Borrar | postgres flexible-server delete --ids {id} --yes
+mysql | MySQL | servidor | mysql flexible-server list
+  vars name=name id=id group=resourceGroup
+  cols Estado=state; Versión=version; Tamaño=sku.name; Dirección=fullyQualifiedDomainName; Grupo=resourceGroup; Región=location
+  show mysql flexible-server show --ids {id}
+  tab Bases de datos | mysql flexible-server db list -s {name} -g {group}
+  do Arrancar | mysql flexible-server start --ids {id}
+  do Parar | mysql flexible-server stop --ids {id}
+  do Reiniciar | mysql flexible-server restart --ids {id}
+  del Borrar | mysql flexible-server delete --ids {id} --yes
+cosmos | Cosmos DB | cuenta | cosmosdb list
+  vars name=name id=id group=resourceGroup
+  cols Estado=provisioningState; Tipo=kind; Dirección=documentEndpoint; Grupo=resourceGroup; Región=location
+  show cosmosdb show --ids {id}
+  tab Bases de datos | cosmosdb sql database list -a {name} -g {group}
+  tab Claves | cosmosdb keys list -n {name} -g {group}
+  tab Cadenas de conexión | cosmosdb keys list -n {name} -g {group} --type connection-strings
+  del Borrar | cosmosdb delete --ids {id} --yes
+redis | Redis | caché | redis list
+  vars name=name id=id group=resourceGroup
+  cols Estado=provisioningState; Versión=redisVersion; Tamaño=sku.name; Dirección=hostName; Grupo=resourceGroup; Región=location
+  show redis show --ids {id}
+  tab Claves | redis list-keys -n {name} -g {group}
+  do Reiniciar | redis force-reboot --ids {id} --reboot-type AllNodes
+  del Borrar | redis delete --ids {id} --yes
+
+# Red
+vnet | Redes virtuales | red | network vnet list
+  vars name=name id=id group=resourceGroup
+  cols Direcciones=addressSpace.addressPrefixes; Subredes=subnets[].name; Grupo=resourceGroup; Región=location
+  show network vnet show --ids {id}
+  new Crear una red | network vnet create -g <Grupo de recursos> -n <Nombre> --address-prefixes <Direcciones=10.0.0.0/16> --subnet-name <Subred=default> --subnet-prefixes <Direcciones de la subred=10.0.0.0/24>
+  del Borrar | network vnet delete --ids {id}
+subnet < vnet | Subredes | subred | network vnet subnet list --vnet-name {up.name} -g {up.group}
+  vars name=name id=id
+  cols Direcciones=addressPrefix|addressPrefixes; Reglas=networkSecurityGroup.id~
+  show network vnet subnet show --ids {id}
+  new Crear | network vnet subnet create --vnet-name {up.name} -g {up.group} -n <Nombre> --address-prefixes <Direcciones>
+  del Borrar | network vnet subnet delete --ids {id}
+nsg | Grupos de seguridad | grupo de seguridad | network nsg list
+  vars name=name id=id group=resourceGroup
+  cols Subredes=subnets[].id~; Grupo=resourceGroup; Región=location
+  show network nsg show --ids {id}
+  del Borrar | network nsg delete --ids {id}
+nsgrule < nsg | Reglas | regla | network nsg rule list --nsg-name {up.name} -g {up.group} --include-default
+  vars name=name id=id
+  cols #Prioridad=priority; Acción=access; Sentido=direction; Protocolo=protocol; Desde=sourceAddressPrefix|sourceAddressPrefixes; Puertos=destinationPortRange|destinationPortRanges
+  new Crear | network nsg rule create --nsg-name {up.name} -g {up.group} -n <Nombre> --priority <Prioridad=200> --access <Acción:Allow,Deny> --direction <Sentido:Inbound,Outbound> --protocol <Protocolo:Tcp,Udp,*> --source-address-prefixes <Desde=*> --destination-port-ranges <Puertos+>
+  del Borrar | network nsg rule delete --ids {id}
+publicip | IP públicas | IP | network public-ip list
+  vars name=name id=id group=resourceGroup
+  cols IP=ipAddress; Nombre DNS=dnsSettings.fqdn; Tipo=publicIPAllocationMethod; La usa=ipConfiguration.id; Grupo=resourceGroup
+  show network public-ip show --ids {id}
+  del Borrar | network public-ip delete --ids {id}
+nic | Interfaces de red | interfaz | network nic list
+  vars name=name id=id
+  cols IP=ipConfigurations[].privateIPAddress; Máquina=virtualMachine.id~; Grupo=resourceGroup
+  show network nic show --ids {id}
+  del Borrar | network nic delete --ids {id}
+lb | Balanceadores | balanceador | network lb list
+  vars name=name id=id
+  cols Estado=provisioningState; Nivel=sku.name; Grupo=resourceGroup; Región=location
+  show network lb show --ids {id}
+  del Borrar | network lb delete --ids {id}
+appgw | Application Gateway | puerta de enlace | network application-gateway list
+  vars name=name id=id
+  cols Estado=operationalState; Nivel=sku.name; Grupo=resourceGroup; Región=location
+  show network application-gateway show --ids {id}
+  do Arrancar | network application-gateway start --ids {id} --no-wait
+  do Parar | network application-gateway stop --ids {id}
+  del Borrar | network application-gateway delete --ids {id} --no-wait
+dns | Zonas DNS | zona | network dns zone list
+  vars name=name id=id group=resourceGroup
+  cols #Registros=numberOfRecordSets; Servidores=nameServers; Grupo=resourceGroup
+  show network dns zone show --ids {id}
+  new Crear una zona | network dns zone create -g <Grupo de recursos> -n <Dominio>
+  del Borrar | network dns zone delete --ids {id} --yes
+dnsrec < dns | Registros | registro | network dns record-set list -z {up.name} -g {up.group}
+  vars name=name id=id type=type~
+  cols Tipo=type~; #TTL=TTL|ttl; Valores=ARecords[].ipv4Address|aRecords[].ipv4Address|CNAMERecord.cname|TXTRecords[].value|MXRecords[].exchange|NSRecords[].nsdname
+  new Añadir uno de tipo A | network dns record-set a add-record -z {up.name} -g {up.group} -n <Nombre=@> -a <IP>
+  new Añadir uno de tipo CNAME | network dns record-set cname set-record -z {up.name} -g {up.group} -n <Nombre> -c <Destino>
+  new Añadir uno de tipo TXT | network dns record-set txt add-record -z {up.name} -g {up.group} -n <Nombre=@> -v <Valor>
+  del Borrar | resource delete --ids {id}
+
+# Mensajería
+servicebus | Service Bus | espacio de nombres | servicebus namespace list
+  vars name=name id=id group=resourceGroup
+  cols Estado=status; Nivel=sku.name; Grupo=resourceGroup; Región=location
+  show servicebus namespace show --ids {id}
+  tab Cadena de conexión | servicebus namespace authorization-rule keys list --namespace-name {name} -g {group} -n RootManageSharedAccessKey
+  del Borrar | servicebus namespace delete --ids {id}
+sbqueue < servicebus | Colas | cola | servicebus queue list --namespace-name {up.name} -g {up.group}
+  vars name=name id=id
+  cols Estado=status; #Mensajes=countDetails.activeMessageCount; #Fallidos=countDetails.deadLetterMessageCount
+  show servicebus queue show --ids {id}
+  new Crear | servicebus queue create --namespace-name {up.name} -g {up.group} -n <Nombre>
+  del Borrar | servicebus queue delete --ids {id}
+sbtopic < servicebus | Temas | tema | servicebus topic list --namespace-name {up.name} -g {up.group}
+  vars name=name id=id
+  cols Estado=status; #Suscripciones=subscriptionCount
+  show servicebus topic show --ids {id}
+  new Crear | servicebus topic create --namespace-name {up.name} -g {up.group} -n <Nombre>
+  del Borrar | servicebus topic delete --ids {id}
+eventhubs | Event Hubs | espacio de nombres | eventhubs namespace list
+  vars name=name id=id group=resourceGroup
+  cols Estado=status; Nivel=sku.name; Grupo=resourceGroup; Región=location
+  show eventhubs namespace show --ids {id}
+  tab Cadena de conexión | eventhubs namespace authorization-rule keys list --namespace-name {name} -g {group} --name RootManageSharedAccessKey
+  del Borrar | eventhubs namespace delete --ids {id}
+eventhub < eventhubs | Temas | tema | eventhubs eventhub list --namespace-name {up.name} -g {up.group}
+  vars name=name id=id
+  cols Estado=status; #Particiones=partitionCount
+  show eventhubs eventhub show --ids {id}
+  tab Grupos de consumidores | eventhubs eventhub consumer-group list --namespace-name {up.name} -g {up.group} --eventhub-name {name}
+  new Crear | eventhubs eventhub create --namespace-name {up.name} -g {up.group} -n <Nombre> --partition-count <Particiones=2>
+  del Borrar | eventhubs eventhub delete --ids {id}
+eventgrid | Event Grid | tema | eventgrid topic list
+  vars name=name id=id
+  cols Estado=provisioningState; Dirección=endpoint; Grupo=resourceGroup
+  show eventgrid topic show --ids {id}
+  del Borrar | eventgrid topic delete --ids {id}
+apim | API Management | servicio | apim list
+  vars name=name id=id group=resourceGroup
+  cols Estado=provisioningState; Dirección=gatewayUrl; Nivel=sku.name; Grupo=resourceGroup
+  show apim show -n {name} -g {group}
+  tab API | apim api list --service-name {name} -g {group}
+
+# Seguridad
+keyvault | Key Vault | almacén | keyvault list
+  vars name=name id=id group=resourceGroup
+  cols Grupo=resourceGroup; Región=location
+  show keyvault show -n {name}
+  new Crear un almacén | keyvault create -g <Grupo de recursos> -n <Nombre> -l <Región=westeurope>
+  del Borrar | keyvault delete -n {name}
+kvsecret < keyvault | Secretos | secreto | keyvault secret list --vault-name {up.name}
+  vars name=name|id~ id=id
+  cols Activo=attributes.enabled; Cambiado=@attributes.updated; Caduca=@attributes.expires
+  hidden Valor | keyvault secret show --id {id} --query value
+  new Crear o cambiar | keyvault secret set --vault-name {up.name} -n <Nombre> --value <!Valor>
+  del Borrar | keyvault secret delete --id {id}
+kvkey < keyvault | Claves | clave | keyvault key list --vault-name {up.name}
+  vars name=name|kid~ id=kid
+  cols Activa=attributes.enabled; Cambiada=@attributes.updated; Caduca=@attributes.expires
+  show keyvault key show --id {id}
+  new Crear | keyvault key create --vault-name {up.name} -n <Nombre> --kty <Tipo:RSA,EC>
+  del Borrar | keyvault key delete --id {id}
+kvcert < keyvault | Certificados | certificado | keyvault certificate list --vault-name {up.name}
+  vars name=name|id~ id=id
+  cols Activo=attributes.enabled; Caduca=@attributes.expires
+  show keyvault certificate show --id {id}
+  del Borrar | keyvault certificate delete --id {id}
+identity | Identidades administradas | identidad | identity list
+  vars name=name id=id
+  cols Cliente=clientId; Grupo=resourceGroup; Región=location
+  show identity show --ids {id}
+  new Crear una identidad | identity create -g <Grupo de recursos> -n <Nombre>
+  del Borrar | identity delete --ids {id}
+adapp | Mis aplicaciones de Entra | aplicación | ad app list --show-mine
+  vars name=displayName id=appId created=createdDateTime
+  cols Aplicación=appId; Para=signInAudience
+  show ad app show --id {id}
+  do! Crear una contraseña nueva | ad app credential reset --id {id} --append
+  del Borrar | ad app delete --id {id}
+adgroup | Grupos de Entra | grupo | ad group list
+  vars name=displayName id=id
+  cols Descripción=description
+  tab Miembros | ad group member list -g {id}
+
+# Supervisión e IA
+workspace | Log Analytics | área de trabajo | monitor log-analytics workspace list
+  vars name=name id=id group=resourceGroup customer=customerId
+  cols Estado=provisioningState; #Días=retentionInDays; Grupo=resourceGroup; Región=location
+  show monitor log-analytics workspace show --ids {id}
+  tab Tablas | monitor log-analytics workspace table list --workspace-name {name} -g {group}
+alert | Alertas de métricas | alerta | monitor metrics alert list
+  vars name=name id=id
+  cols Activa=enabled; #Gravedad=severity; Descripción=description; Grupo=resourceGroup
+  show monitor metrics alert show --ids {id}
+  do Activar | monitor metrics alert update --ids {id} --enabled true
+  do Desactivar | monitor metrics alert update --ids {id} --enabled false
+  del Borrar | monitor metrics alert delete --ids {id}
+cognitive | Azure OpenAI y otros servicios de IA | recurso | cognitiveservices account list
+  vars name=name id=id group=resourceGroup
+  cols Estado=properties.provisioningState; Tipo=kind; Dirección=properties.endpoint; Grupo=resourceGroup; Región=location
+  show cognitiveservices account show -n {name} -g {group}
+  tab Modelos desplegados | cognitiveservices account deployment list -n {name} -g {group}
+  tab Claves | cognitiveservices account keys list -n {name} -g {group}
+  del Borrar | cognitiveservices account delete -n {name} -g {group}

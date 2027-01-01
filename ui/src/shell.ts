@@ -124,12 +124,6 @@ window.addEventListener('hashchange', () => { const root = decodeURI(location.ha
 document.addEventListener('menu-closed', () => setTimeout(() => current?.frame?.contentWindow?.focus()));
 window.addEventListener('focus', () => { if (document.activeElement === document.body) current?.frame?.contentWindow?.focus(); });
 
-// The theme, before any project has loaded and sets it.
-try {
-  const chosen = JSON.parse(localStorage.getItem('ai-ide.prefs') ?? '{}').theme ?? 'dark';
-  document.documentElement.dataset.theme = chosen === 'system' ? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light') : chosen;
-} catch { /* the usual one */ }
-
 document.getElementById('app')!.replaceChildren(h('div', { class: 'shell' }, bar, frames));
 // A window opened from another starts with a copy of its storage.
 if (new URLSearchParams(location.search).has('new')) sessionStorage.removeItem(KEY);

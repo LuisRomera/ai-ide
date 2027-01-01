@@ -1,10 +1,14 @@
 //! HTTP and WebSocket access to the engine, plus the embedded UI.
 //! Used by both the `ai-ide` server and the desktop app.
 
+mod agents;
 mod api;
 mod auth;
 mod browser;
 mod cli;
+mod cloud;
+mod docker;
+mod k8s;
 mod sockets;
 
 pub use cli::{Cli, Command, ServeArgs};
@@ -28,6 +32,7 @@ pub struct App {
     pub terminals: Terminals,
     pub databases: Databases,
     pub browser: browser::Slot,
+    pub agents: Arc<agents::Hub>,
     pub token: String,
     pub addr: SocketAddr,
 }
@@ -61,6 +66,7 @@ pub async fn bind(
     let app = Arc::new(App {
         token: config.token()?,
         databases: Databases::new(config.dir()),
+        agents: agents::Hub::new(Config::at(config.dir().into())?),
         config,
         terminals: Terminals::default(),
         browser: Default::default(),
@@ -98,6 +104,14 @@ fn router(app: Shared) -> Router {
         .route("/ws/lsp", any(sockets::language_server))
         .route("/ws/dap", any(sockets::debugger))
         .route("/ws/watch", any(sockets::watch))
+        .route("/ws/agent", any(agents::follow))
+        .route("/ws/agents", any(agents::lives))
+        .route("/ws/k8s/watch", any(k8s::watch))
+        .route("/ws/cloud/watch", any(cloud::watch))
+        .route("/ws/cloud/logs", any(cloud::logs))
+        .route("/ws/docker/watch", any(docker::watch))
+        .route("/ws/docker/logs", any(docker::logs))
+        .route("/ws/k8s/logs", any(k8s::logs))
         .route("/ws/browser/{kind}/{id}", any(browser::socket))
         .route("/devtools/{version}/{*path}", get(browser::devtools))
         .fallback(get(asset))

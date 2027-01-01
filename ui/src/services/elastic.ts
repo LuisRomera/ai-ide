@@ -1,3 +1,4 @@
+import { keyText } from '../commands';
 import type { Connection } from '../api';
 import { attempt, confirm, copy, dialog, h, icon } from '../dom';
 import { ask, label, refresh, row } from '../database';
@@ -5,6 +6,7 @@ import { showElement } from '../results';
 import { dropPages, openPage } from '../tabs';
 import { area, Browser, button, copyButton, facts, field, form, input, plural, Service, sure, text } from './common';
 import { parse, print, table } from './json';
+import { locale } from '../i18n';
 
 interface Answer { status: number; text: string; json: boolean }
 interface Hit { _index: string; _id: string; _score: number | null; _routing?: string; _seq_no: number; _primary_term: number; _source?: Record<string, unknown> }
@@ -29,9 +31,9 @@ export const elastic: Service = {
     const [all, aliases] = await Promise.all([rest<Index[]>(c, 'GET', '/_cat/indices?format=json&h=index,health,status,docs.count,store.size&expand_wildcards=all&s=index'), rest<{ alias: string; index: string }[]>(c, 'GET', '/_cat/aliases?format=json&h=alias,index&s=alias').catch(() => [])]);
     const hidden = (n: string) => n.startsWith('.');
     const names = [...new Set(aliases.map((a) => a.alias))].filter((a) => !hidden(a));
-    const make = (i: Index, depth: number) => row(`${c.id}/index/${i.index}`, depth, [icon('table'), h('span', { class: `health ${i.health}`, title: `Estado: ${i.health}` }), ...label(i.index, i['docs.count'] ? `${Number(i['docs.count']).toLocaleString('es')} · ${i['store.size']}` : i.status)], {
+    const make = (i: Index, depth: number) => row(`${c.id}/index/${i.index}`, depth, [icon('table'), h('span', { class: `health ${i.health}`, title: `Estado: ${i.health}` }), ...label(i.index, i['docs.count'] ? `${Number(i['docs.count']).toLocaleString(locale)} · ${i['store.size']}` : i.status)], {
       open: () => indexPage(c, i.index), title: `${i.index}\nDoble clic para ver los documentos`, menu: () => [
-        { label: 'Ver los documentos', key: 'Intro', run: () => indexPage(c, i.index) }, { label: 'Campos (mapping)', run: () => about(c, i.index, '_mapping', 'Campos') }, { label: 'Ajustes', run: () => about(c, i.index, '_settings', 'Ajustes') }, { label: 'Copiar el nombre', run: () => copy(i.index) }, { label: 'Actualizar', run: () => refresh(c) }, null,
+        { label: 'Ver los documentos', key: keyText('list-open'), run: () => indexPage(c, i.index) }, { label: 'Campos (mapping)', run: () => about(c, i.index, '_mapping', 'Campos') }, { label: 'Ajustes', run: () => about(c, i.index, '_settings', 'Ajustes') }, { label: 'Copiar el nombre', run: () => copy(i.index) }, { label: 'Actualizar', run: () => refresh(c) }, null,
         { label: 'Borrar el índice…', danger: true, run: async () => {
           if (!(await sure('Borrar el índice', `Se borrarán ${i.index} y todos sus documentos. No se puede deshacer.`, 'Borrar', i.index))) return;
           await rest(c, 'DELETE', `/${e(i.index)}`);
@@ -47,7 +49,7 @@ export const elastic: Service = {
     const [name, body] = [input(), area('{\n  "mappings": {\n    "properties": {}\n  }\n}', 12)];
     await form('Crear un índice', 'Crear', [field('Nombre', name), field('Definición', body)], async () => { if (!name.value.trim()) throw new Error('Falta el nombre'); await rest(c, 'PUT', `/${e(name.value.trim())}`, body.value); await refresh(c); });
   } }],
-  console: { extension: 'elastic', language: 'elastic', hint: 'Ctrl+Intro ejecuta la petición del cursor o las seleccionadas', start: 'GET /_cluster/health\n\nGET /_search\n{\n  "query": { "match_all": {} }\n}\n', run },
+  console: { extension: 'elastic', language: 'elastic', hint: '{key} ejecuta la petición del cursor o las seleccionadas', start: 'GET /_cluster/health\n\nGET /_search\n{\n  "query": { "match_all": {} }\n}\n', run },
 };
 
 async function about(c: Connection, index: string, what: string, title: string) {
@@ -78,7 +80,7 @@ function indexPage(c: Connection, index: string) {
     };
     const source = (r: number) => print(hits[r]._source ?? {}, 2);
     const view: Browser = new Browser({ open: edit, select: (r) => view.detail(facts(['_id', hits[r]._id], ['_index', hits[r]._index], ['_score', hits[r]._score]), text(source(r)), h('div', { class: 'page-actions' }, copyButton(() => source(r)), button('Editar…', () => edit(r)), button('Borrar…', () => remove(r)))),
-      menu: (r) => [{ label: 'Editar…', key: 'Intro', run: () => edit(r) }, { label: 'Copiar el documento', run: () => copy(source(r)) }, null, { label: 'Borrar…', danger: true, run: () => remove(r) }] });
+      menu: (r) => [{ label: 'Editar…', key: keyText('list-open'), run: () => edit(r) }, { label: 'Copiar el documento', run: () => copy(source(r)) }, null, { label: 'Borrar…', danger: true, run: () => remove(r) }] });
     const load = async (size = 100) => {
       const q = query.value.trim();
       const order = sort.value.trim().split(',').filter((x) => x.trim()).map((x) => { const [name, way = 'asc'] = x.trim().split(':'); return { [name]: way }; });
@@ -88,7 +90,7 @@ function indexPage(c: Connection, index: string) {
       if (!got) return;
       hits = got.hits.hits;
       const total = got.hits.total.value;
-      view.show(table(hits.map((d) => ({ _id: d._id, ...d._source })), ['_id']), `${plural(hits.length, 'documento', 'documentos')} de ${total.toLocaleString('es')} · ${got.took} ms`, total > size && size < 10_000 ? () => load(Math.min(10_000, size * 10)) : undefined);
+      view.show(table(hits.map((d) => ({ _id: d._id, ...d._source })), ['_id']), `${plural(hits.length, 'documento', 'documentos')} de ${total.toLocaleString(locale)} · ${got.took} ms`, total > size && size < 10_000 ? () => load(Math.min(10_000, size * 10)) : undefined);
     };
     view.tools.append(h('label', { class: 'grow' }, 'Consulta', query), field('Orden', sort), button('Buscar', () => load(), { class: 'primary' }), button('Nuevo…', async () => {
       const [id, box] = [input({ placeholder: 'automático' }), area('{\n  \n}', 18)];

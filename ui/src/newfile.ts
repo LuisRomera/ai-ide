@@ -1,11 +1,12 @@
 import { basename, dirname, joinPath, project } from './api';
 import { dialog, fileIcon, h } from './dom';
+import { language } from './i18n';
 
 interface Kind { name: string; /** With a dot, an extension; without it, the whole name of the file. */ file: string; text?: (n: Names) => string }
 interface Names { /** Without folders or extension. */ stem: string; /** As a type: `mi-lista` is `MiLista`. */ type: string; /** Of the folder, for Java and Kotlin. */ pack: string; dir: string }
 
 const k = (name: string, file: string, text?: (n: Names) => string): Kind => ({ name, file, text });
-const html = (n: Names) => `<!doctype html>\n<html lang="es">\n<head>\n  <meta charset="utf-8">\n  <meta name="viewport" content="width=device-width, initial-scale=1">\n  <title>${n.stem}</title>\n</head>\n<body>\n\n</body>\n</html>\n`;
+const html = (n: Names) => `<!doctype html>\n<html lang="${language}">\n<head>\n  <meta charset="utf-8">\n  <meta name="viewport" content="width=device-width, initial-scale=1">\n  <title>${n.stem}</title>\n</head>\n<body>\n\n</body>\n</html>\n`;
 const jvm = (what: string) => (n: Names) => `${n.pack ? `package ${n.pack};\n\n` : ''}public ${what} ${n.type} {\n\n}\n`;
 const kotlin = (n: Names) => (n.pack ? `package ${n.pack}\n\n` : '');
 const component = (n: Names) => `export default function ${n.type}() {\n  return (\n    <div>\n\n    </div>\n  );\n}\n`;

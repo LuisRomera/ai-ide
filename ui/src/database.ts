@@ -1,5 +1,6 @@
+import { keyIs, keyText } from './commands';
 import * as monaco from 'monaco-editor';
-import { api, Connection, Driver, project } from './api';
+import { api, ApiError, Connection, Driver, project } from './api';
 import { onDocLoaded, schemes } from './docs';
 import { attempt, confirm, copy, dialog, h, icon, iconButton, menu, MenuItem, toast } from './dom';
 import { choose } from './git';
@@ -79,7 +80,7 @@ export async function ask<T>(c: Connection, op: string, args: object = {}): Prom
   try {
     return await request<T>(c, op, args);
   } catch (e) {
-    if (!is(e, 'closed') && !/se ha cerrado de forma inesperada/.test((e as Error).message)) throw e;
+    if (!is(e, 'closed') && !/se ha cerrado de forma inesperada/.test((e as ApiError).said ?? '')) throw e;
     open.delete(c.id);
     // What was running may have had an effect, so only what never started is tried again.
     if (!is(e, 'closed')) { draw(); throw e; }
@@ -142,7 +143,7 @@ const nodes = new Map<string, Node>();
 /** Branches the user has open, to keep them when the tree is drawn again. */
 const expanded = new Set<string>();
 
-export function row(key: string, depth: number, content: (globalThis.Node | string)[], act: { load?: () => Promise<HTMLElement[]>; open?: () => unknown; menu?: () => (MenuItem | null)[]; class?: string; title?: string }): HTMLElement {
+export function row(key: string, depth: number, content: (globalThis.Node | string)[], act: { load?: () => Promise<HTMLElement[]>; open?: () => unknown; menu?: () => (MenuItem | null)[]; class?: string; title?: string; /** Opens with one click. */ quick?: boolean }): HTMLElement {
   const kids = h('div', { role: 'group', hidden: true });
   const twist = h('span', { class: 'twist' }, act.load ? icon('chevron') : null);
   let ready = false;
@@ -160,17 +161,18 @@ export function row(key: string, depth: number, content: (globalThis.Node | stri
     if (to) expanded.add(key); else expanded.delete(key);
   };
   const line = h('div', { class: `row ${act.class ?? ''}`, role: 'treeitem', tabindex: '-1', title: act.title, 'aria-level': depth + 1, 'aria-expanded': act.load ? false : undefined, style: `padding-left:${8 + depth * 14}px`,
-    onclick: (e: MouseEvent) => { if (!act.open || twist.contains(e.target as HTMLElement)) attempt(() => toggle()); },
-    ondblclick: (e: MouseEvent) => { if (act.open && !twist.contains(e.target as HTMLElement)) attempt(act.open); },
+    onclick: (e: MouseEvent) => { if (!act.open || twist.contains(e.target as HTMLElement)) attempt(() => toggle()); else if (act.quick) attempt(act.open); },
+    ondblclick: (e: MouseEvent) => { if (act.open && !act.quick && !twist.contains(e.target as HTMLElement)) attempt(act.open); },
     oncontextmenu: (e: MouseEvent) => { e.preventDefault(); line.focus(); if (act.menu) menu(e.clientX, e.clientY, act.menu()); },
     onkeydown: (e: KeyboardEvent) => {
-      const rows = [...list.querySelectorAll<HTMLElement>('.row')].filter((r) => r.offsetParent);
+      const rows = [...line.closest('.db-tree')!.querySelectorAll<HTMLElement>('.row')].filter((r) => r.offsetParent);
       const at = rows.indexOf(line);
       if (e.key === 'ArrowDown') rows[at + 1]?.focus();
       else if (e.key === 'ArrowUp') rows[at - 1]?.focus();
       else if (e.key === 'ArrowRight') { if (act.load && kids.hidden) attempt(() => toggle(true)); else rows[at + 1]?.focus(); }
       else if (e.key === 'ArrowLeft') { if (!kids.hidden) attempt(() => toggle(false)); else line.parentElement!.parentElement!.previousElementSibling?.matches('.row') && (line.parentElement!.parentElement!.previousElementSibling as HTMLElement).focus(); }
-      else if (e.key === 'Enter') attempt(() => (act.open ? act.open() : toggle()));
+      else if (keyIs(e, 'list-open')) attempt(() => (act.open ? act.open() : toggle()));
+      else if (keyIs(e, 'list-menu')) { const b = line.getBoundingClientRect(); if (act.menu) menu(b.left + 40, b.bottom, act.menu()); }
       else return;
       e.preventDefault();
       e.stopPropagation();
@@ -204,10 +206,17 @@ function draw() {
 }
 const driverName = (c: Connection) => drivers.find((d) => d.id === c.driver)?.name ?? 'JDBC';
 
+/** Rows of a tree that will be asked for again. */
+export function forgetRows(key: string, closed = false) {
+  for (const k of [...nodes.keys()]) if (k === key || k.startsWith(`${key}/`)) nodes.delete(k);
+  if (closed) for (const k of [...expanded]) if (k === key || k.startsWith(`${key}/`)) expanded.delete(k);
+}
+export const openRow = (key: string) => nodes.get(key)?.toggle(true);
+
 function drop(c: Connection) {
   const o = open.get(c.id);
   if (o) o.places = o.names = undefined;
-  for (const k of [...nodes.keys()]) if (k === c.id || k.startsWith(`${c.id}/`)) nodes.delete(k);
+  forgetRows(c.id);
 }
 export async function refresh(c: Connection) { drop(c); draw(); }
 async function disconnect(c: Connection) {
@@ -253,7 +262,7 @@ async function tableRows(c: Connection, p: Place, depth: number) {
   const tables = await ask<Table[]>(c, 'tables', { catalog: p.catalog, schema: p.schema, system: p.system });
   return tables.map((t) => row(`${c.id}/${placeName(p)}/${t.name}`, depth, [icon(t.view ? 'view' : 'table'), ...label(t.name)], {
     load: () => columnRows(c, p, t, depth + 1), open: () => showData(c, p, t), title: `${t.name}\nDoble clic para ver los datos`,
-    menu: () => [{ label: 'Ver los datos', key: 'Intro', run: () => showData(c, p, t) }, { label: 'Abrir consola con SELECT', run: () => openConsole(c, `SELECT * FROM ${fullName(c, p, t.name)};`) }, null,
+    menu: () => [{ label: 'Ver los datos', key: keyText('list-open'), run: () => showData(c, p, t) }, { label: 'Abrir consola con SELECT', run: () => openConsole(c, `SELECT * FROM ${fullName(c, p, t.name)};`) }, null,
       { label: 'Copiar el nombre', run: () => copy(t.name) }, { label: 'Actualizar', run: () => refresh(c) }],
   }));
 }
@@ -448,7 +457,7 @@ const once = new Map<string, string>();
 
 // ---------- Consoles ----------
 
-const consoleOf = (c: Connection) => { const s = serviceOf(c); return s ? s.console : { extension: 'sql', language: 'sql', start: '', hint: 'Ctrl+Intro ejecuta la consulta del cursor o la selección' }; };
+const consoleOf = (c: Connection) => { const s = serviceOf(c); return s ? s.console : { extension: 'sql', language: 'sql', start: '', hint: '{key} ejecuta la consulta del cursor o la selección' }; };
 const consoleUri = (c: Connection) => monaco.Uri.from({ scheme: 'db', path: `/${c.id}/${c.name.replace(/[\\/]/g, '-')}.${consoleOf(c)?.extension}` }).toString();
 const idOf = (uri: string) => (uri.startsWith('db:') ? monaco.Uri.parse(uri).path.split('/')[1] : null);
 
@@ -460,7 +469,7 @@ schemes.db = async (raw) => {
   if (!kind) throw new Error('Esa conexión ya no existe');
   return {
     content: (await api.db<string>('console', { id })) || kind.start, name: `${c.name}.${kind.extension}`, language: kind.language, store: (text) => api.db('save_console', { id, text }),
-    banner: () => [icon('database'), `Consola de ${c.name}`, h('button', { onclick: () => attempt(runSql) }, 'Ejecutar'), h('span', { class: 'muted' }, kind.hint)],
+    banner: () => [icon('database'), `Consola de ${c.name}`, h('button', { onclick: () => attempt(runSql) }, 'Ejecutar'), h('span', { class: 'muted' }, kind.hint.replace('{key}', keyText('sql-run')))],
   };
 };
 

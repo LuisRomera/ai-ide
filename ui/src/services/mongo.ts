@@ -1,3 +1,4 @@
+import { keyText } from '../commands';
 import type { Connection } from '../api';
 import { attempt, confirm, copy, dialog, h, icon, toast } from '../dom';
 import { ask, label, refresh, row } from '../database';
@@ -5,6 +6,7 @@ import { showElement, showLog } from '../results';
 import { dropPages, openPage } from '../tabs';
 import { area, Browser, button, copyButton, field, form, input, plural, Service, sure, text } from './common';
 import { parse, table } from './json';
+import { locale } from '../i18n';
 
 interface Found { docs: string[]; ids: (string | null)[]; more: boolean }
 interface Index { name: string; keys: string; unique: boolean }
@@ -19,14 +21,14 @@ export const mongo: Service = {
       menu: () => [{ label: 'Nueva colección…', run: () => createCollection(c, db) }, { label: 'Usar en la consola', run: () => { using.set(c.id, db); toast(`La consola usará ${db}`); } }, { label: 'Actualizar', run: () => refresh(c) }] }));
   },
   menu: (c) => [{ label: 'Nueva colección…', run: () => createCollection(c) }],
-  console: { extension: 'mongo', language: 'mongo', hint: 'Ctrl+Intro ejecuta lo que hay en el cursor o la selección', start: '// use mibase\nshow collections\n\n// db.usuarios.find({ edad: { $gt: 30 } }).sort({ nombre: 1 })\n', run },
+  console: { extension: 'mongo', language: 'mongo', hint: '{key} ejecuta lo que hay en el cursor o la selección', start: '// use mibase\nshow collections\n\n// db.usuarios.find({ edad: { $gt: 30 } }).sort({ nombre: 1 })\n', run },
 };
 
 function collectionRow(c: Connection, db: string, { name, view }: { name: string; view: boolean }) {
   return row(`${c.id}/${db}/${name}`, 2, [icon(view ? 'view' : 'table'), ...label(name)], {
     open: () => collectionPage(c, db, name), title: `${name}\nDoble clic para ver los documentos`,
     load: view ? undefined : async () => (await ask<Index[]>(c, 'indexes', { db, collection: name })).map((i) => row(`${c.id}/${db}/${name}/${i.name}`, 3, [icon('key'), ...label(i.name, `${i.keys}${i.unique ? ', único' : ''}`)], { title: `Índice ${i.name}: ${i.keys}`, menu: () => [{ label: 'Copiar el nombre', run: () => copy(i.name) }] })),
-    menu: () => [{ label: 'Ver los documentos', key: 'Intro', run: () => collectionPage(c, db, name) }, { label: 'Copiar el nombre', run: () => copy(name) }, { label: 'Actualizar', run: () => refresh(c) }, null, { label: 'Borrar la colección…', danger: true, run: async () => {
+    menu: () => [{ label: 'Ver los documentos', key: keyText('list-open'), run: () => collectionPage(c, db, name) }, { label: 'Copiar el nombre', run: () => copy(name) }, { label: 'Actualizar', run: () => refresh(c) }, null, { label: 'Borrar la colección…', danger: true, run: async () => {
       if (!(await sure('Borrar la colección', `Se borrarán ${db}.${name} y todos sus documentos. No se puede deshacer.`, 'Borrar', name))) return;
       await ask(c, 'dropCollection', { db, collection: name });
       dropPages(`view:${c.id}/${db}/${name}#`);
@@ -66,14 +68,14 @@ function collectionPage(c: Connection, db: string, collection: string) {
       await load();
     };
     const view: Browser = new Browser({ open: edit, select: (r) => view.detail(text(found.docs[r]), h('div', { class: 'page-actions' }, copyButton(() => found.docs[r]), button('Editar…', () => edit(r)), button('Borrar…', () => remove(r)))),
-      menu: (r) => [{ label: 'Editar…', key: 'Intro', run: () => edit(r) }, { label: 'Copiar el documento', run: () => copy(found.docs[r]) }, null, { label: 'Borrar…', danger: true, run: () => remove(r) }] });
+      menu: (r) => [{ label: 'Editar…', key: keyText('list-open'), run: () => edit(r) }, { label: 'Copiar el documento', run: () => copy(found.docs[r]) }, null, { label: 'Borrar…', danger: true, run: () => remove(r) }] });
     const load = async (max = 100) => {
       const started = Date.now();
       const query = { filter: filter.value, sort: sort.value, projection: fields.value };
       const got = await view.wait(() => Promise.all([ask<Found>(c, 'find', { ...at, ...query, max }), ask<number>(c, 'count', { ...at, filter: query.filter }).catch(() => null)]));
       if (!got) return;
       found = got[0];
-      view.show(table(found.docs.map((d) => parse(d) as Record<string, unknown>)), `${plural(found.docs.length, 'documento', 'documentos')}${got[1] !== null ? ` de ${got[1].toLocaleString('es')}` : ''} · ${Date.now() - started} ms`, found.more ? () => load(max * 10) : undefined);
+      view.show(table(found.docs.map((d) => parse(d) as Record<string, unknown>)), `${plural(found.docs.length, 'documento', 'documentos')}${got[1] !== null ? ` de ${got[1].toLocaleString(locale)}` : ''} · ${Date.now() - started} ms`, found.more ? () => load(max * 10) : undefined);
     };
     view.tools.append(h('label', { class: 'grow' }, 'Filtro', filter), field('Orden', sort), field('Campos', fields), button('Buscar', () => load(), { class: 'primary' }), button('Insertar…', async () => {
       const box = area('{\n  \n}', 20);

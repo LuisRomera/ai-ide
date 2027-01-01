@@ -1,6 +1,6 @@
 use crate::{invalid, relative, resolve, Error, Result};
 use serde::Serialize;
-use std::{fs, io, path::Path, time::UNIX_EPOCH};
+use std::{fs, io, path::{Path, PathBuf}, time::UNIX_EPOCH};
 
 const MAX_FILE: u64 = 20 * 1024 * 1024;
 const BOM: &str = "\u{feff}";
@@ -142,6 +142,77 @@ pub fn rename(root: &Path, from: &str, to: &str) -> Result<()> {
     fs::rename(&a, &b).map_err(|e| not_found(e, from))
 }
 
+/// Copies a file or a folder, maybe from another project. Never over something: if the name is
+/// taken, the copy gets another. Gives the path it ends up with.
+pub fn copy(from_root: &Path, from: &str, root: &Path, to: &str) -> Result<String> {
+    let (a, b) = (resolve(from_root, from)?, resolve(root, to)?);
+    if a == from_root || b == root {
+        return invalid("No se puede copiar la raíz del proyecto");
+    }
+    let kind = fs::symlink_metadata(&a).map_err(|e| not_found(e, from))?;
+    if kind.is_dir() && b.starts_with(&a) && b != a {
+        return invalid(format!("No se puede copiar {from} dentro de sí misma"));
+    }
+    let b = free(b, kind.is_dir());
+    if let Some(p) = b.parent() {
+        fs::create_dir_all(p)?;
+    }
+    copy_all(&a, &b)?;
+    Ok(relative(root, &b))
+}
+
+/// `a.py`, or `a copia.py`, or `a copia 2.py`…
+fn free(path: PathBuf, dir: bool) -> PathBuf {
+    let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+    let (stem, ext) = name.rfind('.').filter(|i| *i > 0 && !dir).map_or((name.as_str(), ""), |i| name.split_at(i));
+    let names = std::iter::once(name.clone()).chain((1u32..).map(|n| if n == 1 { format!("{stem} copia{ext}") } else { format!("{stem} copia {n}{ext}") }));
+    names.map(|n| path.with_file_name(n)).find(|p| p.symlink_metadata().is_err()).unwrap_or(path)
+}
+
+fn copy_all(a: &Path, b: &Path) -> Result<()> {
+    let kind = fs::symlink_metadata(a)?.file_type();
+    if kind.is_dir() {
+        // Listed first, so that nothing made meanwhile is copied.
+        let inside: Vec<_> = fs::read_dir(a)?.collect::<io::Result<_>>()?;
+        fs::create_dir(b)?;
+        for e in inside {
+            copy_all(&e.path(), &b.join(e.file_name()))?;
+        }
+    } else if kind.is_symlink() && !cfg!(windows) {
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(fs::read_link(a)?, b)?;
+    } else if fs::metadata(a)?.is_file() {
+        fs::copy(a, b)?;
+    }
+    Ok(())
+}
+
+/// Where to leave a file that is being received, and then [`receive`] it.
+pub fn incoming(root: &Path, rel: &str, replace: bool) -> Result<PathBuf> {
+    static COUNT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let path = resolve(root, rel)?;
+    let Some(parent) = path.parent().filter(|_| path != root) else { return invalid("Ruta no válida") };
+    match path.symlink_metadata() {
+        Ok(m) if !replace || m.is_dir() => return Err(Error::Conflict(format!("Ya existe: {rel}"))),
+        _ => {}
+    }
+    fs::create_dir_all(parent)?;
+    let n = COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    Ok(parent.join(format!(".ai-ide-tmp-{}-{n}", std::process::id())))
+}
+
+/// Puts a file that has arrived whole in its place. What it replaces goes to the trash.
+pub fn receive(root: &Path, rel: &str, tmp: &Path, replace: bool) -> Result<()> {
+    let path = resolve(root, rel)?;
+    if path.symlink_metadata().is_ok() {
+        if !replace {
+            return Err(Error::Conflict(format!("Ya existe: {rel}")));
+        }
+        delete(root, rel)?;
+    }
+    Ok(fs::rename(tmp, &path)?)
+}
+
 /// Moves to the system trash, so a mistake can be undone.
 pub fn delete(root: &Path, rel: &str) -> Result<()> {
     let path = resolve(root, rel)?;
@@ -219,6 +290,33 @@ mod tests {
         assert!(t.path().join("link").symlink_metadata().unwrap().is_symlink());
         assert_eq!(fs::read_to_string(&real).unwrap(), "b");
         assert_eq!(fs::metadata(&real).unwrap().permissions().mode() & 0o777, 0o755);
+    }
+
+    #[test]
+    fn copies_and_receives() {
+        let t = tempfile::tempdir().unwrap();
+        let r = t.path();
+        create(r, "d/x/a.b.py", false).unwrap();
+        fs::write(r.join("d/x/a.b.py"), "uno").unwrap();
+        create(r, ".env", false).unwrap();
+        let copied = |a: &str, b: &str| copy(r, a, r, b);
+        assert_eq!(copied("d/x/a.b.py", "d/x/a.b.py").unwrap(), "d/x/a.b copia.py");
+        assert_eq!(copied("d/x/a.b.py", "d/x/a.b.py").unwrap(), "d/x/a.b copia 2.py");
+        assert_eq!(copied(".env", ".env").unwrap(), ".env copia");
+        assert_eq!(copied("d", "e").unwrap(), "e");
+        assert_eq!(fs::read_to_string(r.join("e/x/a.b.py")).unwrap(), "uno");
+        assert_eq!(copied("d", "d").unwrap(), "d copia");
+        assert!(copied("d", "d/x/d").is_err() && copied("no", "si").is_err() && copied("", "x").is_err() && copied("d", "../x").is_err());
+        let other = tempfile::tempdir().unwrap();
+        assert_eq!(copy(r, "d/x", other.path(), "x").unwrap(), "x");
+
+        let tmp = incoming(r, "n/f.bin", false).unwrap();
+        fs::write(&tmp, "dos").unwrap();
+        receive(r, "n/f.bin", &tmp, false).unwrap();
+        assert_eq!(fs::read_to_string(r.join("n/f.bin")).unwrap(), "dos");
+        assert!(incoming(r, "n/f.bin", false).is_err() && incoming(r, "n", true).is_err() && incoming(r, "../x", true).is_err());
+        assert!(incoming(r, "n/f.bin", true).is_ok());
+        assert_eq!(fs::read_dir(r.join("n")).unwrap().count(), 1);
     }
 
     #[test]

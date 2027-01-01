@@ -32,7 +32,7 @@ export function palette(mode: 'all' | 'actions' | 'recent' | 'files' | 'symbols'
   if (open) return;
   open = true;
   // Decided now: opening this box takes the focus from the editor.
-  const actions = commands().filter((c) => available(c) || c.when);
+  const actions = commands().filter((c) => !c.local && (available(c) || c.when));
   let files: string[] = [];
   let items: Item[] = [];
   let at = 0;

@@ -391,6 +391,12 @@ export class Client {
 
   dependencies(uris: string[]) {
     this.changedOutside(uris.map((uri) => ({ uri, type: 2 })));
+    // It may be another environment, or have packages in other folders.
+    if (this.info.languages.includes('python')) void api.lsp('python').then((now) => {
+      // Pyright remembers which packages there were until it is told its settings again.
+      this.info = { ...this.info, settings: now.settings, folders: now.folders };
+      return this.ready.then(() => this.notify('workspace/didChangeConfiguration', { settings: now.settings }));
+    }).catch(() => {});
     const some = (re: RegExp) => uris.filter((u) => re.test(u));
     this.ready.then(() => {
       for (const uri of some(/\/(pom\.xml|[^/]+\.gradle(\.kts)?)$/)) if (this.info.languages.includes('java')) this.notify('java/projectConfigurationUpdate', { uri });
@@ -641,6 +647,15 @@ export class Client {
   run<T>(command: string, ...args: unknown[]) { return this.request<T>('workspace/executeCommand', { command, arguments: args }); }
 
   usages(uri: string, position: monaco.IPosition, includeDeclaration = false, token?: monaco.CancellationToken) {
+    // In Python, whoever creates an object calls its `__init__` by the name of the class.
+    const m = getDoc(uri)?.model;
+    if (m?.getLanguageId() === 'python' && m.getWordAtPosition(position)?.word === '__init__') {
+      const margin = m.getLineFirstNonWhitespaceColumn(position.lineNumber);
+      for (let n = position.lineNumber - 1; n > 0; n--) {
+        const c = /^(\s*class\s+)\w/.exec(m.getLineContent(n));
+        if (c && m.getLineFirstNonWhitespaceColumn(n) < margin) { position = { lineNumber: n, column: c[1].length + 1 }; break; }
+      }
+    }
     return this.request<{ uri: string; range: Range }[] | null>('textDocument/references', {
       textDocument: { uri: rawUri(uri) }, position: { line: position.lineNumber - 1, character: position.column - 1 }, context: { includeDeclaration },
     }, token);

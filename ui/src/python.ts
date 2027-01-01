@@ -54,7 +54,7 @@ export async function chooseEnv(folder = '') {
   };
   const mark = () => { for (const r of list.querySelectorAll('input')) r.checked = r.value === (picked[folder] ?? ''); };
   const show = () => {
-    list.replaceChildren(option('', 'Automático', folder ? 'El .venv de esta carpeta o, si no tiene, el del proyecto' : 'El .venv del proyecto o, si no tiene, el del sistema', ''),
+    list.replaceChildren(option('', 'Automático', folder ? 'El .venv de esta carpeta o, si no tiene, el del proyecto' : 'El .venv del proyecto, el único que haya en sus carpetas o, si no hay, el del sistema', ''),
       ...envs.map((e) => option(e.value, e.kind === 'system' ? `Python ${e.version}` : nameOf(e), e.kind === 'system' ? kinds.system : `${kinds[e.kind]}, Python ${e.version}`, e.value)));
     const value = picked[folder] ?? '';
     other.value = envs.some((e) => e.value === value) ? '' : value;

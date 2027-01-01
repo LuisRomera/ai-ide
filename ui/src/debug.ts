@@ -7,6 +7,7 @@ import { toast } from './dom';
 import { clientFor, hooks } from './lsp';
 import { activeDoc, activeEditor, codeEditors, openUri } from './tabs';
 import { runAndWait, startProgram } from './terminal';
+import { language } from './i18n';
 
 export interface Frame { id: number; name: string; line: number; column: number; uri: string | null; place: string }
 export interface Thread { id: number; name: string; stopped: boolean; dap: Dap }
@@ -198,7 +199,7 @@ async function begin(where: { adapter: string } | { port: number; host?: string 
     dap.onEvent = (event, body) => { if (event === 'initialized') resolve(); else onEvent(dap, event, body); };
   });
   dap.caps = await dap.request('initialize', {
-    clientID: 'ai-ide', clientName: 'AI IDE', adapterID: type, locale: 'es', linesStartAt1: true, columnsStartAt1: true, pathFormat: 'path',
+    clientID: 'ai-ide', clientName: 'AI IDE', adapterID: type, locale: language, linesStartAt1: true, columnsStartAt1: true, pathFormat: 'path',
     supportsRunInTerminalRequest: true, supportsStartDebuggingRequest: true, supportsVariableType: true, supportsMemoryReferences: false,
   });
   // Some adapters only answer the launch once the configuration is done.

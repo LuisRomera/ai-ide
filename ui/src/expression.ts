@@ -1,5 +1,6 @@
 import * as monaco from 'monaco-editor';
 import { complete, frameLanguage, onState } from './debug';
+import { onSubmit } from './commands';
 import { h } from './dom';
 import { editorOptions, onPrefs } from './prefs';
 
@@ -36,7 +37,7 @@ export function expression(opts: { label: string; hint?: string; value?: string;
   // An open bracket or a block that starts asks for another line.
   const unfinished = () => { const t = model.getValue(); return opts.lines > 1 && (/[:{([,\\]\s*$/.test(t) || (t.includes('\n') && !/\n\s*$/.test(t))); };
   key('enter', [K.Enter], enter, () => { if (unfinished()) editor.trigger('keyboard', 'type', { text: '\n' }); else opts.onEnter(); });
-  key('run', [monaco.KeyMod.CtrlCmd | K.Enter], undefined, opts.onEnter);
+  const unlisten = onSubmit(host, opts.onEnter);
   if (opts.onUp) key('up', [K.UpArrow], free, opts.onUp);
   if (opts.onDown) key('down', [K.DownArrow], free, opts.onDown);
   if (opts.lines === 1) model.onDidChangeContent(() => { if (model.getLineCount() > 1) model.setValue(model.getValue().replace(/\s*\n\s*/g, ' ')); });
@@ -51,6 +52,7 @@ export function expression(opts: { label: string; hint?: string; value?: string;
     set: (text) => { model.setValue(text); editor.setPosition(model.getFullModelRange().getEndPosition()); },
     dispose: () => {
       for (const [list, f] of [[onState, recognise], [onPrefs, restyle]] as const) list.splice(list.indexOf(f), 1);
+      unlisten();
       editor.dispose();
       model.dispose();
     },

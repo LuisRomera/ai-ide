@@ -1,6 +1,6 @@
 import * as monaco from 'monaco-editor';
 import { breakpoints, edit, goTo, muted, onBreakpoints, remove, removeAll, setEnabled } from './breakpoints';
-import { execute, keyOf, commands, showKey } from './commands';
+import { command, commandButton } from './commands';
 import { Dap } from './dap';
 import {
   canSet, chooseFilters, chosenFilters, children, evaluate, exceptionFilters, frameLanguage, onOutput, onStart, onState, scopes, selectFrame, selectThread, setInlineValues,
@@ -68,8 +68,8 @@ export const debugPanel = h('div', { class: 'debug' }, tools,
 
 export function buildTools(ids: [string, string][]) {
   const buttons = ids.map(([id, name]) => {
-    const c = commands().find((x) => x.id === id)!;
-    const b = iconButton(name, `${c.name}${keyOf(c) ? ` (${showKey(keyOf(c))})` : ''}`, () => execute(id));
+    const c = command(id);
+    const b = commandButton(name, c.name, id);
     return { b, c };
   });
   tools.replaceChildren(...buttons.map((x) => x.b), status);

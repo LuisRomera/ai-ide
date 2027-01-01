@@ -42,7 +42,7 @@ function slugger() {
 const plain = (html: string) => new DOMParser().parseFromString(html, 'text/html').body.textContent ?? '';
 
 const PREFIX = 'user-content-'; // identifiers in the text must not be taken for those of the IDE
-function page(text: string): DocumentFragment {
+export function page(text: string): DocumentFragment {
   const html = parts(text).map(({ token, line }) => (token.type === 'space' ? '' : `<span data-line="${line}"></span>${marked.parser([token], marked.defaults)}`)).join('');
   // A file may come from anyone: nothing in it can run, nor pass for part of the IDE.
   const made = DOMPurify.sanitize(html, {
@@ -82,7 +82,7 @@ const languageId = (name: string) => {
   return n && monaco.languages.getLanguages().find((l) => l.id === n || l.extensions?.includes(`.${n}`) || l.aliases?.some((a) => a.toLowerCase() === n))?.id;
 };
 const coloured = new Map<string, string>();
-async function colour(pre: HTMLElement) {
+export async function colour(pre: HTMLElement) {
   const id = languageId(pre.dataset.lang ?? '');
   const code = pre.firstElementChild;
   if (!id || !code) return;

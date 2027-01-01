@@ -176,6 +176,8 @@ mod tests {
         git(r, &["config", "user.name", "t"]).unwrap();
         git(r, &["config", "user.email", "t@example.com"]).unwrap();
         git(r, &["config", "commit.gpgsign", "false"]).unwrap();
+        // On Windows, Git changes the ends of the lines by default.
+        git(r, &["config", "core.autocrlf", "false"]).unwrap();
         for f in ["a", "b", "[x]"] {
             fs::write(r.join(f), "1\n").unwrap();
         }

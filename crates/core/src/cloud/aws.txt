@@ -1,0 +1,456 @@
+# Cuenta
+identity | Quién soy | identidad | sts get-caller-identity
+  vars name=Arn~ id=Arn
+  cols Cuenta=Account; ARN=Arn; Usuario=UserId
+cost! | Gasto de este mes | gasto | ce get-cost-and-usage --time-period Start={month},End={tomorrow} --granularity MONTHLY --metrics UnblendedCost --group-by Type=DIMENSION,Key=SERVICE | ResultsByTime[].Groups[]
+  vars name=Keys id=Keys
+  cols #Gasto=Metrics.UnblendedCost.Amount; Moneda=Metrics.UnblendedCost.Unit
+budget! | Presupuestos | presupuesto | budgets describe-budgets --account-id {number} | Budgets[]
+  vars name=BudgetName id=BudgetName
+  cols #Importe=BudgetLimit.Amount; #Gastado=CalculatedSpend.ActualSpend.Amount; #Previsto=CalculatedSpend.ForecastedSpend.Amount; Moneda=BudgetLimit.Unit; Periodo=TimeUnit
+  del Borrar | budgets delete-budget --account-id {number} --budget-name {name}
+tagged | Recursos con etiquetas | recurso | resourcegroupstaggingapi get-resources --max-items 2000 | ResourceTagMappingList[]
+  vars name=ResourceARN~ id=ResourceARN
+  cols ARN=ResourceARN; Etiquetas=Tags
+  do Poner etiquetas | resourcegroupstaggingapi tag-resources --resource-arn-list {id} --tags <Etiquetas?clave=valor,otra=valor>
+explorer | Buscar recursos (Resource Explorer) | recurso | resource-explorer-2 search --query-string <Buscar=region:{region}> --max-items 1000 | Resources[]
+  vars name=Arn~ id=Arn
+  cols Tipo=ResourceType; Región=Region; ARN=Arn; Visto=@LastReportedAt
+stack | CloudFormation | pila | cloudformation describe-stacks | Stacks[]
+  vars name=StackName id=StackId created=CreationTime
+  cols Estado=StackStatus; Descripción=Description; Etiquetas=Tags
+  show cloudformation describe-stacks --stack-name {name}
+  tab Recursos | cloudformation list-stack-resources --stack-name {name}
+  tab Sucesos | cloudformation describe-stack-events --stack-name {name} --max-items 100
+  tab Plantilla | cloudformation get-template --stack-name {name}
+  del Borrar la pila con todo lo que tiene | cloudformation delete-stack --stack-name {name}
+region | Regiones | región | account list-regions | Regions[]
+  vars name=RegionName id=RegionName
+  cols Estado=RegionOptStatus
+  do Activar | account enable-region --region-name {name}
+  do Desactivar | account disable-region --region-name {name}
+quota | Límites | límite | service-quotas list-service-quotas --service-code <Servicio=ec2> | Quotas[]
+  vars name=QuotaName id=QuotaCode code=ServiceCode
+  cols #Límite=Value; Se puede ampliar=Adjustable; Código=QuotaCode
+  do Pedir más | service-quotas request-service-quota-increase --service-code {code} --quota-code {id} --desired-value <Límite que quieres>
+trail | Actividad (CloudTrail) | suceso | cloudtrail lookup-events --max-items 200 | Events[]
+  vars name=EventName id=EventId created=EventTime
+  cols Quién=Username; Servicio=EventSource; Recursos=Resources[].ResourceName
+
+# Cómputo
+ec2 | Máquinas (EC2) | máquina | ec2 describe-instances | Reservations[].Instances[]
+  vars name=Tags#Name|InstanceId id=InstanceId created=LaunchTime host=PublicDnsName
+  cols Estado=State.Name; Tipo=InstanceType; ID=InstanceId; IP pública=PublicIpAddress; IP=PrivateIpAddress; Zona=Placement.AvailabilityZone; Sistema=PlatformDetails
+  show ec2 describe-instances --instance-ids {id}
+  do Arrancar | ec2 start-instances --instance-ids {id}
+  do Parar | ec2 stop-instances --instance-ids {id}
+  do Reiniciar | ec2 reboot-instances --instance-ids {id}
+  do Cambiar el tipo (tiene que estar parada) | ec2 modify-instance-attribute --instance-id {id} --instance-type Value=<Tipo?t3.medium>
+  do Poner etiquetas | ec2 create-tags --resources {id} --tags Key=<Clave>,Value=<Valor>
+  do Crear una imagen | ec2 create-image --instance-id {id} --name <Nombre> --no-reboot
+  tab Comprobaciones | ec2 describe-instance-status --instance-ids {id} --include-all-instances
+  tab Arranque | ec2 get-console-output --instance-id {id} --query Output
+  term Terminal dentro (Session Manager) | ssm start-session --target {id}
+  new Crear una máquina | ec2 run-instances --image-id <Imagen=resolve:ssm:/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64> --instance-type <Tipo=t3.micro> --count <Cuántas=1> [--key-name <Par de claves>] [--subnet-id <Subred>] [--security-group-ids <Grupos de seguridad+>] --tag-specifications ResourceType=instance,Tags=[{Key=Name,Value=<Nombre>}]
+  del Borrar (terminate) | ec2 terminate-instances --instance-ids {id}
+asg | Grupos de autoescalado | grupo | autoscaling describe-auto-scaling-groups | AutoScalingGroups[]
+  vars name=AutoScalingGroupName id=AutoScalingGroupName created=CreatedTime
+  cols #Mínimo=MinSize; #Máximo=MaxSize; #Deseadas=DesiredCapacity; Máquinas=Instances[].InstanceId
+  show autoscaling describe-auto-scaling-groups --auto-scaling-group-names {id}
+  tab Actividad | autoscaling describe-scaling-activities --auto-scaling-group-name {id} --max-items 50
+  do Cambiar cuántas hay | autoscaling set-desired-capacity --auto-scaling-group-name {id} --desired-capacity <Máquinas>
+  do Cambiar los límites | autoscaling update-auto-scaling-group --auto-scaling-group-name {id} --min-size <Mínimo> --max-size <Máximo>
+  do Renovar las máquinas | autoscaling start-instance-refresh --auto-scaling-group-name {id}
+  del Borrar | autoscaling delete-auto-scaling-group --auto-scaling-group-name {id} --force-delete
+lambda | Lambda | función | lambda list-functions | Functions[]
+  vars name=FunctionName id=FunctionName created=LastModified
+  cols Entorno=Runtime; Tipo=PackageType; #MB=MemorySize; #Segundos=Timeout; %Código=CodeSize; Descripción=Description
+  show lambda get-function --function-name {id}
+  follow Logs | logs tail /aws/lambda/{id} --follow --since 1h --format short
+  tab Variables y configuración | lambda get-function-configuration --function-name {id}
+  tab Disparadores | lambda list-event-source-mappings --function-name {id}
+  tab Versiones | lambda list-versions-by-function --function-name {id}
+  do! Llamar | lambda invoke --function-name {id} --payload <Datos={}> --cli-binary-format raw-in-base64-out {out}
+  do Cambiar memoria y tiempo | lambda update-function-configuration --function-name {id} --memory-size <MB=128> --timeout <Segundos=3>
+  do Cambiar las variables, todas a la vez | lambda update-function-configuration --function-name {id} --environment <!Variables, en JSON?{"Variables":{"CLAVE":"valor"}}>
+  do Subir el código de un zip | lambda update-function-code --function-name {id} --zip-file fileb://<Archivo zip={project}/>
+  del Borrar | lambda delete-function --function-name {id}
+ecs | Contenedores (ECS) | clúster | ecs list-clusters | clusterArns[]
+  vars name=@~ id=@
+  cols ARN=@
+  show ecs describe-clusters --clusters {id} --include STATISTICS SETTINGS
+  new Crear un clúster | ecs create-cluster --cluster-name <Nombre>
+  del Borrar | ecs delete-cluster --cluster {id}
+ecsservice < ecs | Servicios | servicio | ecs list-services --cluster {up.id} | serviceArns[]
+  vars name=@~ id=@
+  cols ARN=@
+  show ecs describe-services --cluster {up.id} --services {id}
+  do Cambiar cuántas tareas hay | ecs update-service --cluster {up.id} --service {id} --desired-count <Tareas>
+  do Volver a desplegar | ecs update-service --cluster {up.id} --service {id} --force-new-deployment
+  del Borrar | ecs delete-service --cluster {up.id} --service {id} --force
+ecstask < ecs | Tareas | tarea | ecs list-tasks --cluster {up.id} --desired-status <Estado:RUNNING,STOPPED> | taskArns[]
+  vars name=@~ id=@
+  cols ARN=@
+  show ecs describe-tasks --cluster {up.id} --tasks {id}
+  term Terminal dentro | ecs execute-command --cluster {up.id} --task {id} --interactive --command <Orden=/bin/sh>
+  do Parar | ecs stop-task --cluster {up.id} --task {id}
+taskdef | Definiciones de tareas | definición | ecs list-task-definitions --sort DESC --max-items 500 | taskDefinitionArns[]
+  vars name=@~ id=@
+  cols ARN=@
+  show ecs describe-task-definition --task-definition {id}
+eks | Kubernetes (EKS) | clúster | eks list-clusters | clusters[]
+  vars name=@ id=@
+  show eks describe-cluster --name {id}
+  k8s eks
+  tab Complementos | eks list-addons --cluster-name {id}
+  tab Quién puede entrar | eks list-access-entries --cluster-name {id}
+  do Pasar a otra versión | eks update-cluster-version --name {id} --kubernetes-version <Versión>
+  del Borrar | eks delete-cluster --name {id}
+eksgroup < eks | Grupos de nodos | grupo de nodos | eks list-nodegroups --cluster-name {up.id} | nodegroups[]
+  vars name=@ id=@
+  show eks describe-nodegroup --cluster-name {up.id} --nodegroup-name {id}
+  do Escalar | eks update-nodegroup-config --cluster-name {up.id} --nodegroup-name {id} --scaling-config minSize=<Mínimo>,maxSize=<Máximo>,desiredSize=<Nodos>
+  del Borrar | eks delete-nodegroup --cluster-name {up.id} --nodegroup-name {id}
+ecr | Registro de imágenes (ECR) | repositorio | ecr describe-repositories | repositories[]
+  vars name=repositoryName id=repositoryName created=createdAt
+  cols Dirección=repositoryUri; Etiquetas fijas=imageTagMutability
+  show ecr describe-repositories --repository-names {id}
+  new Crear un repositorio | ecr create-repository --repository-name <Nombre>
+  del Borrar con sus imágenes | ecr delete-repository --repository-name {id} --force
+ecrimage < ecr | Imágenes | imagen | ecr describe-images --repository-name {up.id} --max-items 1000 | imageDetails[]
+  vars name=imageTags|imageDigest id=imageDigest created=imagePushedAt
+  cols %Tamaño=imageSizeInBytes; Digest=imageDigest
+  del Borrar | ecr batch-delete-image --repository-name {up.id} --image-ids imageDigest={id}
+beanstalk | Elastic Beanstalk | entorno | elasticbeanstalk describe-environments --no-include-deleted | Environments[]
+  vars name=EnvironmentName id=EnvironmentId created=DateCreated host=CNAME
+  cols Estado=Status; Salud=Health; Aplicación=ApplicationName; Dirección=CNAME; Plataforma=PlatformArn~
+  show elasticbeanstalk describe-environment-resources --environment-id {id}
+  tab Sucesos | elasticbeanstalk describe-events --environment-id {id} --max-items 100
+  do Reiniciar la aplicación | elasticbeanstalk restart-app-server --environment-id {id}
+  web http://{host}
+  del Borrar | elasticbeanstalk terminate-environment --environment-id {id}
+lightsail | Lightsail | máquina | lightsail get-instances | instances[]
+  vars name=name id=name created=createdAt
+  cols Estado=state.name; IP=publicIpAddress; Sistema=blueprintName; Tamaño=bundleId
+  show lightsail get-instance --instance-name {id}
+  do Arrancar | lightsail start-instance --instance-name {id}
+  do Parar | lightsail stop-instance --instance-name {id}
+  do Reiniciar | lightsail reboot-instance --instance-name {id}
+  del Borrar | lightsail delete-instance --instance-name {id}
+batch | Batch | cola | batch describe-job-queues | jobQueues[]
+  vars name=jobQueueName id=jobQueueArn
+  cols Estado=state; Situación=status; #Prioridad=priority
+  tab En marcha | batch list-jobs --job-queue {id} --job-status RUNNING
+  tab Fallidos | batch list-jobs --job-queue {id} --job-status FAILED --max-items 100
+ebs | Discos (EBS) | disco | ec2 describe-volumes | Volumes[]
+  vars name=Tags#Name|VolumeId id=VolumeId created=CreateTime
+  cols Estado=State; #GB=Size; Tipo=VolumeType; Lo usa=Attachments[].InstanceId; Zona=AvailabilityZone; Cifrado=Encrypted
+  show ec2 describe-volumes --volume-ids {id}
+  do Ampliar | ec2 modify-volume --volume-id {id} --size <GB>
+  do Crear una instantánea | ec2 create-snapshot --volume-id {id} --description <Descripción>
+  del Borrar | ec2 delete-volume --volume-id {id}
+snapshot | Instantáneas | instantánea | ec2 describe-snapshots --owner-ids self | Snapshots[]
+  vars name=Tags#Name|SnapshotId id=SnapshotId created=StartTime
+  cols Estado=State; #GB=VolumeSize; Disco=VolumeId; Descripción=Description
+  show ec2 describe-snapshots --snapshot-ids {id}
+  del Borrar | ec2 delete-snapshot --snapshot-id {id}
+ami | Imágenes propias (AMI) | imagen | ec2 describe-images --owners self | Images[]
+  vars name=Name|ImageId id=ImageId created=CreationDate
+  cols Estado=State; ID=ImageId; Arquitectura=Architecture; Pública=Public
+  show ec2 describe-images --image-ids {id}
+  del Quitar | ec2 deregister-image --image-id {id}
+keypair | Pares de claves | par de claves | ec2 describe-key-pairs | KeyPairs[]
+  vars name=KeyName id=KeyPairId created=CreateTime
+  cols Tipo=KeyType; Huella=KeyFingerprint
+  del Borrar | ec2 delete-key-pair --key-pair-id {id}
+
+# Datos
+s3 | S3 | cubo | s3api list-buckets | Buckets[]
+  vars name=Name id=Name created=CreationDate
+  cols Región=BucketRegion
+  show s3api get-bucket-location --bucket {id}
+  tab Quién puede entrar | s3api get-bucket-policy --bucket {id}
+  tab Acceso público | s3api get-public-access-block --bucket {id}
+  tab Versiones | s3api get-bucket-versioning --bucket {id}
+  tab Caducidad | s3api get-bucket-lifecycle-configuration --bucket {id}
+  do Guardar versiones | s3api put-bucket-versioning --bucket {id} --versioning-configuration Status=<Estado:Enabled,Suspended>
+  do Cerrar al público | s3api put-public-access-block --bucket {id} --public-access-block-configuration BlockPublicAcls=true,IgnorePublicAcls=true,BlockPublicPolicy=true,RestrictPublicBuckets=true
+  term Subir una carpeta entera | s3 sync <Carpeta={project}> s3://{id}/<En la carpeta=>
+  new Crear un cubo | s3 mb s3://<Nombre>
+  del Borrar (tiene que estar vacío) | s3api delete-bucket --bucket {id}
+s3object < s3 | Archivos | archivo | s3api list-objects-v2 --bucket {up.id} --max-items 1000 [--prefix <Empieza por>] | Contents[]
+  vars name=Key id=Key
+  cols %Tamaño=Size; Cambiado=@LastModified; Clase=StorageClass
+  show s3api head-object --bucket {up.id} --key {id}
+  hidden Dirección para bajarlo durante una hora | s3 presign s3://{up.id}/{id} --expires-in 3600
+  term Bajar | s3 cp s3://{up.id}/{id} <Guardar en={project}/{base}>
+  new Subir un archivo | s3 cp <Archivo={project}/> s3://{up.id}/<En la carpeta=>
+  del Borrar | s3api delete-object --bucket {up.id} --key {id}
+rds | Bases de datos (RDS) | base de datos | rds describe-db-instances | DBInstances[]
+  vars name=DBInstanceIdentifier id=DBInstanceIdentifier created=InstanceCreateTime
+  cols Estado=DBInstanceStatus; Motor=Engine; Versión=EngineVersion; Tamaño=DBInstanceClass; #GB=AllocatedStorage; Dirección=Endpoint.Address; #Puerto=Endpoint.Port; Pública=PubliclyAccessible
+  show rds describe-db-instances --db-instance-identifier {id}
+  tab Archivos de log | rds describe-db-log-files --db-instance-identifier {id}
+  tab Sucesos | rds describe-events --source-type db-instance --source-identifier {id} --duration 10080
+  do Arrancar | rds start-db-instance --db-instance-identifier {id}
+  do Parar | rds stop-db-instance --db-instance-identifier {id}
+  do Reiniciar | rds reboot-db-instance --db-instance-identifier {id}
+  do Hacer una copia | rds create-db-snapshot --db-instance-identifier {id} --db-snapshot-identifier <Nombre>
+  do Cambiar el tamaño, ahora | rds modify-db-instance --db-instance-identifier {id} --db-instance-class <Tamaño?db.t4g.medium> --apply-immediately
+  do Cambiar la contraseña | rds modify-db-instance --db-instance-identifier {id} --master-user-password <!Contraseña> --apply-immediately
+  del Borrar, dejando una copia | rds delete-db-instance --db-instance-identifier {id} --final-db-snapshot-identifier <Nombre de la copia>
+aurora | Clústeres de Aurora | clúster | rds describe-db-clusters | DBClusters[]
+  vars name=DBClusterIdentifier id=DBClusterIdentifier created=ClusterCreateTime
+  cols Estado=Status; Motor=Engine; Versión=EngineVersion; Dirección=Endpoint; Máquinas=DBClusterMembers[].DBInstanceIdentifier
+  show rds describe-db-clusters --db-cluster-identifier {id}
+  do Arrancar | rds start-db-cluster --db-cluster-identifier {id}
+  do Parar | rds stop-db-cluster --db-cluster-identifier {id}
+rdssnap | Copias de bases de datos | copia | rds describe-db-snapshots --snapshot-type manual | DBSnapshots[]
+  vars name=DBSnapshotIdentifier id=DBSnapshotIdentifier created=SnapshotCreateTime
+  cols Estado=Status; De=DBInstanceIdentifier; Motor=Engine; #GB=AllocatedStorage
+  show rds describe-db-snapshots --db-snapshot-identifier {id}
+  del Borrar | rds delete-db-snapshot --db-snapshot-identifier {id}
+dynamodb | DynamoDB | tabla | dynamodb list-tables | TableNames[]
+  vars name=@ id=@
+  show dynamodb describe-table --table-name {id}
+  tab Primeras filas | dynamodb scan --table-name {id} --max-items 100
+  del Borrar | dynamodb delete-table --table-name {id}
+elasticache | ElastiCache | caché | elasticache describe-cache-clusters --show-cache-node-info | CacheClusters[]
+  vars name=CacheClusterId id=CacheClusterId created=CacheClusterCreateTime
+  cols Estado=CacheClusterStatus; Motor=Engine; Versión=EngineVersion; Tamaño=CacheNodeType; Dirección=CacheNodes[].Endpoint.Address
+  show elasticache describe-cache-clusters --cache-cluster-id {id} --show-cache-node-info
+  del Borrar | elasticache delete-cache-cluster --cache-cluster-id {id}
+redshift | Redshift | clúster | redshift describe-clusters | Clusters[]
+  vars name=ClusterIdentifier id=ClusterIdentifier created=ClusterCreateTime
+  cols Estado=ClusterStatus; Tamaño=NodeType; #Nodos=NumberOfNodes; Dirección=Endpoint.Address
+  show redshift describe-clusters --cluster-identifier {id}
+  do Pausar | redshift pause-cluster --cluster-identifier {id}
+  do Reanudar | redshift resume-cluster --cluster-identifier {id}
+opensearch | OpenSearch | dominio | opensearch list-domain-names | DomainNames[]
+  vars name=DomainName id=DomainName
+  cols Motor=EngineType
+  show opensearch describe-domain --domain-name {id}
+efs | Archivos compartidos (EFS) | sistema de archivos | efs describe-file-systems | FileSystems[]
+  vars name=Name|FileSystemId id=FileSystemId created=CreationTime
+  cols Estado=LifeCycleState; %Tamaño=SizeInBytes.Value; Cifrado=Encrypted
+  tab Dónde está montado | efs describe-mount-targets --file-system-id {id}
+  del Borrar | efs delete-file-system --file-system-id {id}
+
+# Red
+vpc | Redes (VPC) | red | ec2 describe-vpcs | Vpcs[]
+  vars name=Tags#Name|VpcId id=VpcId
+  cols Estado=State; ID=VpcId; Direcciones=CidrBlock; Por defecto=IsDefault
+  show ec2 describe-vpcs --vpc-ids {id}
+  new Crear una red | ec2 create-vpc --cidr-block <Direcciones=10.0.0.0/16>
+  del Borrar | ec2 delete-vpc --vpc-id {id}
+subnet | Subredes | subred | ec2 describe-subnets | Subnets[]
+  vars name=Tags#Name|SubnetId id=SubnetId
+  cols Estado=State; ID=SubnetId; Red=VpcId; Direcciones=CidrBlock; #IP libres=AvailableIpAddressCount; Zona=AvailabilityZone; Pública=MapPublicIpOnLaunch
+  show ec2 describe-subnets --subnet-ids {id}
+  new Crear una subred | ec2 create-subnet --vpc-id <Red> --cidr-block <Direcciones?10.0.1.0/24>
+  del Borrar | ec2 delete-subnet --subnet-id {id}
+sg | Grupos de seguridad | grupo de seguridad | ec2 describe-security-groups | SecurityGroups[]
+  vars name=GroupName id=GroupId
+  cols ID=GroupId; Red=VpcId; Descripción=Description
+  show ec2 describe-security-groups --group-ids {id}
+  do Dejar entrar | ec2 authorize-security-group-ingress --group-id {id} --protocol <Protocolo:tcp,udp> --port <Puerto> --cidr <Desde?203.0.113.7/32>
+  new Crear un grupo | ec2 create-security-group --group-name <Nombre> --description <Descripción> --vpc-id <Red>
+  del Borrar | ec2 delete-security-group --group-id {id}
+sgrule < sg | Reglas | regla | ec2 describe-security-group-rules --filters Name=group-id,Values={up.id} | SecurityGroupRules[]
+  vars name=Description|SecurityGroupRuleId id=SecurityGroupRuleId
+  cols De salida=IsEgress; Protocolo=IpProtocol; #Del puerto=FromPort; #Al puerto=ToPort; Desde o hacia=CidrIpv4|CidrIpv6|ReferencedGroupInfo.GroupId
+  del Quitar (de entrada) | ec2 revoke-security-group-ingress --group-id {up.id} --security-group-rule-ids {id}
+elb | Balanceadores | balanceador | elbv2 describe-load-balancers | LoadBalancers[]
+  vars name=LoadBalancerName id=LoadBalancerArn created=CreatedTime host=DNSName
+  cols Estado=State.Code; Tipo=Type; Dirección=DNSName; Desde=Scheme
+  show elbv2 describe-load-balancers --load-balancer-arns {id}
+  tab Puertos | elbv2 describe-listeners --load-balancer-arn {id}
+  web http://{host}
+  del Borrar | elbv2 delete-load-balancer --load-balancer-arn {id}
+target | Destinos de balanceadores | grupo de destinos | elbv2 describe-target-groups | TargetGroups[]
+  vars name=TargetGroupName id=TargetGroupArn
+  cols Protocolo=Protocol; #Puerto=Port; Tipo=TargetType; Red=VpcId
+  show elbv2 describe-target-groups --target-group-arns {id}
+  tab Salud | elbv2 describe-target-health --target-group-arn {id}
+  del Borrar | elbv2 delete-target-group --target-group-arn {id}
+eip | IP fijas | IP | ec2 describe-addresses | Addresses[]
+  vars name=PublicIp id=AllocationId
+  cols La usa=InstanceId|NetworkInterfaceId; IP interna=PrivateIpAddress; ID=AllocationId
+  new Pedir una | ec2 allocate-address --domain vpc
+  del Soltar | ec2 release-address --allocation-id {id}
+nat | Salidas a internet (NAT) | NAT | ec2 describe-nat-gateways | NatGateways[]
+  vars name=Tags#Name|NatGatewayId id=NatGatewayId created=CreateTime
+  cols Estado=State; Red=VpcId; Subred=SubnetId; IP=NatGatewayAddresses[].PublicIp
+  show ec2 describe-nat-gateways --nat-gateway-ids {id}
+  del Borrar | ec2 delete-nat-gateway --nat-gateway-id {id}
+route53 | DNS (Route 53) | zona | route53 list-hosted-zones | HostedZones[]
+  vars name=Name id=Id~
+  cols #Registros=ResourceRecordSetCount; Privada=Config.PrivateZone; Notas=Config.Comment
+  show route53 get-hosted-zone --id {id}
+  del Borrar | route53 delete-hosted-zone --id {id}
+route53rec < route53 | Registros | registro | route53 list-resource-record-sets --hosted-zone-id {up.id} --max-items 2000 | ResourceRecordSets[]
+  vars name=Name id=Name
+  cols Tipo=Type; #TTL=TTL; Valores=ResourceRecords[].Value|AliasTarget.DNSName
+  new Poner uno | route53 change-resource-record-sets --hosted-zone-id {up.id} --change-batch Changes=[{Action=UPSERT,ResourceRecordSet={Name=<Nombre completo>,Type=<Tipo:A,AAAA,CNAME>,TTL=<Segundos=300>,ResourceRecords=[{Value=<Valor>}]}}]
+cloudfront | CloudFront | distribución | cloudfront list-distributions | DistributionList.Items[]
+  vars name=Aliases.Items|DomainName id=Id host=DomainName
+  cols Estado=Status; Activa=Enabled; Dirección=DomainName; Origen=Origins.Items[].DomainName; Notas=Comment
+  show cloudfront get-distribution --id {id}
+  do Vaciar la caché | cloudfront create-invalidation --distribution-id {id} --paths <Rutas=/*+>
+  web https://{host}
+apigw | API Gateway (HTTP y WebSocket) | API | apigatewayv2 get-apis | Items[]
+  vars name=Name id=ApiId created=CreatedDate
+  cols Tipo=ProtocolType; Dirección=ApiEndpoint
+  tab Rutas | apigatewayv2 get-routes --api-id {id}
+  tab Etapas | apigatewayv2 get-stages --api-id {id}
+  del Borrar | apigatewayv2 delete-api --api-id {id}
+restapi | API Gateway (REST) | API | apigateway get-rest-apis | items[]
+  vars name=name id=id created=createdDate
+  cols Descripción=description
+  tab Rutas | apigateway get-resources --rest-api-id {id}
+  tab Etapas | apigateway get-stages --rest-api-id {id}
+  del Borrar | apigateway delete-rest-api --rest-api-id {id}
+acm | Certificados | certificado | acm list-certificates | CertificateSummaryList[]
+  vars name=DomainName id=CertificateArn created=CreatedAt
+  cols Estado=Status; En uso=InUse; Caduca=@NotAfter
+  show acm describe-certificate --certificate-arn {id}
+  new Pedir uno | acm request-certificate --domain-name <Dominio> --validation-method <Comprobar por:DNS,EMAIL>
+  del Borrar | acm delete-certificate --certificate-arn {id}
+
+# Mensajería y flujos
+sqs | Colas (SQS) | cola | sqs list-queues --max-items 1000 | QueueUrls[]
+  vars name=@~ id=@
+  cols Dirección=@
+  show sqs get-queue-attributes --queue-url {id} --attribute-names All
+  tab Ver hasta 10 mensajes sin borrarlos | sqs receive-message --queue-url {id} --max-number-of-messages 10 --visibility-timeout 0
+  do Enviar un mensaje | sqs send-message --queue-url {id} --message-body <Mensaje>
+  new Crear una cola | sqs create-queue --queue-name <Nombre>
+  del Vaciar | sqs purge-queue --queue-url {id}
+  del Borrar | sqs delete-queue --queue-url {id}
+sns | Avisos (SNS) | tema | sns list-topics | Topics[]
+  vars name=TopicArn~ id=TopicArn
+  cols ARN=TopicArn
+  show sns get-topic-attributes --topic-arn {id}
+  do Publicar | sns publish --topic-arn {id} --message <Mensaje>
+  do Suscribir | sns subscribe --topic-arn {id} --protocol <Por:email,https,sqs,lambda,sms> --notification-endpoint <Dirección>
+  new Crear un tema | sns create-topic --name <Nombre>
+  del Borrar | sns delete-topic --topic-arn {id}
+snssub < sns | Suscripciones | suscripción | sns list-subscriptions-by-topic --topic-arn {up.id} | Subscriptions[]
+  vars name=Endpoint id=SubscriptionArn
+  cols Por=Protocol; ARN=SubscriptionArn
+  del Quitar | sns unsubscribe --subscription-arn {id}
+events | EventBridge | regla | events list-rules | Rules[]
+  vars name=Name id=Name
+  cols Estado=State; Cuándo=ScheduleExpression; Descripción=Description
+  show events describe-rule --name {id}
+  tab Destinos | events list-targets-by-rule --rule {id}
+  do Activar | events enable-rule --name {id}
+  do Desactivar | events disable-rule --name {id}
+sfn | Step Functions | máquina de estados | stepfunctions list-state-machines | stateMachines[]
+  vars name=name id=stateMachineArn created=creationDate
+  cols Tipo=type
+  show stepfunctions describe-state-machine --state-machine-arn {id}
+  do Ejecutar | stepfunctions start-execution --state-machine-arn {id} --input <Datos={}>
+sfnrun < sfn | Ejecuciones | ejecución | stepfunctions list-executions --state-machine-arn {up.id} --max-items 200 | executions[]
+  vars name=name id=executionArn created=startDate
+  cols Estado=status; Terminó=@stopDate
+  show stepfunctions describe-execution --execution-arn {id}
+  tab Pasos | stepfunctions get-execution-history --execution-arn {id} --max-items 200
+  do Parar | stepfunctions stop-execution --execution-arn {id}
+kinesis | Kinesis | flujo | kinesis list-streams | StreamSummaries[]
+  vars name=StreamName id=StreamName created=StreamCreationTimestamp
+  cols Estado=StreamStatus; Modo=StreamModeDetails.StreamMode
+  show kinesis describe-stream-summary --stream-name {id}
+  del Borrar | kinesis delete-stream --stream-name {id}
+msk | Kafka (MSK) | clúster | kafka list-clusters-v2 | ClusterInfoList[]
+  vars name=ClusterName id=ClusterArn created=CreationTime
+  cols Estado=State; Tipo=ClusterType
+  show kafka describe-cluster-v2 --cluster-arn {id}
+  tab Direcciones | kafka get-bootstrap-brokers --cluster-arn {id}
+
+# Seguridad
+iamuser | Usuarios de IAM | usuario | iam list-users | Users[]
+  vars name=UserName id=UserName created=CreateDate
+  cols Último uso de la contraseña=@PasswordLastUsed; ARN=Arn
+  show iam get-user --user-name {id}
+  tab Permisos | iam list-attached-user-policies --user-name {id}
+  tab Grupos | iam list-groups-for-user --user-name {id}
+  do Dar un permiso | iam attach-user-policy --user-name {id} --policy-arn <Directiva=arn:aws:iam::aws:policy/ReadOnlyAccess>
+  do Quitar un permiso | iam detach-user-policy --user-name {id} --policy-arn <Directiva>
+  do! Crear una clave de acceso | iam create-access-key --user-name {id}
+  new Crear un usuario | iam create-user --user-name <Nombre>
+  del Borrar | iam delete-user --user-name {id}
+iamkey < iamuser | Claves de acceso | clave | iam list-access-keys --user-name {up.id} | AccessKeyMetadata[]
+  vars name=AccessKeyId id=AccessKeyId created=CreateDate
+  cols Estado=Status
+  show iam get-access-key-last-used --access-key-id {id}
+  do Activar | iam update-access-key --user-name {up.id} --access-key-id {id} --status Active
+  do Desactivar | iam update-access-key --user-name {up.id} --access-key-id {id} --status Inactive
+  del Borrar | iam delete-access-key --user-name {up.id} --access-key-id {id}
+iamrole | Roles de IAM | rol | iam list-roles | Roles[]
+  vars name=RoleName id=RoleName created=CreateDate
+  cols Descripción=Description; ARN=Arn
+  show iam get-role --role-name {id}
+  tab Permisos | iam list-attached-role-policies --role-name {id}
+  do Dar un permiso | iam attach-role-policy --role-name {id} --policy-arn <Directiva>
+  do Quitar un permiso | iam detach-role-policy --role-name {id} --policy-arn <Directiva>
+  del Borrar | iam delete-role --role-name {id}
+iamgroup | Grupos de IAM | grupo | iam list-groups | Groups[]
+  vars name=GroupName id=GroupName created=CreateDate
+  cols ARN=Arn
+  show iam get-group --group-name {id}
+  tab Permisos | iam list-attached-group-policies --group-name {id}
+  do Meter a un usuario | iam add-user-to-group --group-name {id} --user-name <Usuario>
+  do Sacar a un usuario | iam remove-user-from-group --group-name {id} --user-name <Usuario>
+  del Borrar | iam delete-group --group-name {id}
+iampolicy | Directivas propias de IAM | directiva | iam list-policies --scope Local | Policies[]
+  vars name=PolicyName id=Arn created=CreateDate version=DefaultVersionId
+  cols #Usos=AttachmentCount; Descripción=Description
+  show iam get-policy-version --policy-arn {id} --version-id {version}
+  del Borrar | iam delete-policy --policy-arn {id}
+secret | Secretos | secreto | secretsmanager list-secrets | SecretList[]
+  vars name=Name id=ARN created=CreatedDate
+  cols Cambiado=@LastChangedDate; Usado=@LastAccessedDate; Descripción=Description
+  show secretsmanager describe-secret --secret-id {id}
+  hidden Valor | secretsmanager get-secret-value --secret-id {id} --query SecretString
+  do Cambiar el valor | secretsmanager put-secret-value --secret-id {id} --secret-string <!Valor>
+  new Crear un secreto | secretsmanager create-secret --name <Nombre> --secret-string <!Valor>
+  del Borrar, con 30 días para arrepentirse | secretsmanager delete-secret --secret-id {id}
+ssm | Parámetros (SSM) | parámetro | ssm describe-parameters | Parameters[]
+  vars name=Name id=Name
+  cols Tipo=Type; Cambiado=@LastModifiedDate; Descripción=Description
+  hidden Valor | ssm get-parameter --name {id} --with-decryption --query Parameter.Value
+  tab Cambios, con sus valores | ssm get-parameter-history --name {id}
+  do Cambiar el valor | ssm put-parameter --name {id} --value <!Valor> --overwrite
+  new Crear un parámetro | ssm put-parameter --name <Nombre> --type <Tipo:SecureString,String,StringList> --value <!Valor>
+  del Borrar | ssm delete-parameter --name {id}
+kms | Claves de cifrado (KMS) | clave | kms list-aliases | Aliases[]
+  vars name=AliasName id=TargetKeyId|AliasName created=CreationDate
+  cols Clave=TargetKeyId
+  show kms describe-key --key-id {id}
+
+# Supervisión e IA
+logs | Logs (CloudWatch) | grupo de logs | logs describe-log-groups | logGroups[]
+  vars name=logGroupName id=logGroupName created=creationTime
+  cols %Tamaño=storedBytes; #Días=retentionInDays; Clase=logGroupClass
+  follow Logs | logs tail {id} --follow --since 1h --format short
+  tab Flujos | logs describe-log-streams --log-group-name {id} --order-by LastEventTime --descending --max-items 100
+  do Cambiar los días que se guardan | logs put-retention-policy --log-group-name {id} --retention-in-days <Días:1,3,7,14,30,60,90,180,365>
+  del Borrar | logs delete-log-group --log-group-name {id}
+alarm | Alarmas | alarma | cloudwatch describe-alarms | MetricAlarms[]
+  vars name=AlarmName id=AlarmName
+  cols Estado=StateValue; Métrica=MetricName; Motivo=StateReason; Cambió=@StateUpdatedTimestamp
+  show cloudwatch describe-alarms --alarm-names {id}
+  tab Cambios | cloudwatch describe-alarm-history --alarm-name {id} --max-items 100
+  do Activar sus avisos | cloudwatch enable-alarm-actions --alarm-names {id}
+  do Callar sus avisos | cloudwatch disable-alarm-actions --alarm-names {id}
+  del Borrar | cloudwatch delete-alarms --alarm-names {id}
+bedrock | Modelos de Bedrock | modelo | bedrock list-foundation-models | modelSummaries[]
+  vars name=modelName id=modelId
+  cols Estado=modelLifecycle.status; Proveedor=providerName; ID=modelId; Entrada=inputModalities; Salida=outputModalities
+  show bedrock get-foundation-model --model-identifier {id}
+sagemaker | SageMaker | punto de conexión | sagemaker list-endpoints | Endpoints[]
+  vars name=EndpointName id=EndpointName created=CreationTime
+  cols Estado=EndpointStatus
+  show sagemaker describe-endpoint --endpoint-name {id}
+  del Borrar | sagemaker delete-endpoint --endpoint-name {id}

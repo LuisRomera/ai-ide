@@ -1,12 +1,14 @@
 import { api, basename, dirname, joinPath, RunConfig } from './api';
+import { commandButton } from './commands';
 import { openBrowser } from './browser';
 import { absolute, saveAll } from './docs';
 import { attach, debugConfig, debugFile, javaMain } from './debug';
-import { ask, attempt, h, icon, iconButton, menuUnder, toast } from './dom';
+import { ask, attempt, h, icon, menuUnder, toast } from './dom';
 import { hooks } from './lsp';
 import { editRuns, runType } from './runconfig';
 import { activePath, onActive } from './tabs';
 import { closeRun, isRunning, onRunning, printed, runAndWait, runCommand, stopCommand } from './terminal';
+import { $s } from './i18n';
 
 const CURRENT = 'Archivo actual';
 let configs: RunConfig[] = [];
@@ -15,9 +17,9 @@ let storage = '';
 
 const label = h('span', { class: 'name' }, CURRENT);
 const picker = h('button', { class: 'picker', title: 'Qué ejecutar', onclick: () => attempt(choose) }, label, icon('down'));
-const runButton = iconButton('run', 'Ejecutar (Mayús+F10)', () => attempt(run));
-const debugButton = iconButton('debug', 'Depurar (Mayús+F9)', () => attempt(debug));
-const stopButton = iconButton('stop', 'Detener (Ctrl+F2)', () => attempt(stopCommand));
+const runButton = commandButton('run', 'Ejecutar', 'run', () => attempt(run));
+const debugButton = commandButton('debug', 'Depurar', 'debug', () => attempt(debug));
+const stopButton = commandButton('stop', 'Detener', 'stop', () => attempt(stopCommand));
 runButton.classList.add('run');
 stopButton.classList.add('stop');
 export const runBar = h('div', { class: 'run-bar' }, picker, runButton, debugButton, stopButton);
@@ -66,7 +68,7 @@ const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 async function start(given: RunConfig, debugging = false): Promise<void> {
   const type = await runType(given.type);
   const { config: c } = await api.runResolve(given, debugging);
-  if (c.problem) return toast(`«${c.name}»: ${c.problem}.`, 'error', c.kind === 'custom' ? { label: 'Editar', run: edit } : undefined);
+  if (c.problem) return toast(`«${c.name}»: ${$s(c.problem)}.`, 'error', c.kind === 'custom' ? { label: 'Editar', run: edit } : undefined);
   if (c.missing) {
     const tool = { java: 'jdk' }[c.missing];
     return toast(`Para ejecutar «${c.name}» hace falta ${c.missing}, que no está instalado en la máquina donde se ejecuta el IDE.`, 'error', tool ? { label: 'Instalar', run: () => hooks.install(tool) } : undefined);

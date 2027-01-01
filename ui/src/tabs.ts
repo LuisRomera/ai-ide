@@ -1,6 +1,7 @@
 import * as monaco from 'monaco-editor';
 import { api, basename, project } from './api';
 import { closeDoc, Doc, getDoc, loadDoc, normal, onDocChange, reload, save, saveAll, uriOf, isReadOnly } from './docs';
+import { TYPE } from './transfer';
 import { attempt, confirm, copy, fileIcon, h, icon, iconButton, menu, MenuItem, toast } from './dom';
 import { attach } from './lsp';
 import { editorOptions, onPrefs } from './prefs';
@@ -62,6 +63,16 @@ class Pane {
     new ResizeObserver(([e]) => this.stack.classList.toggle('narrow', e.contentRect.width < 620)).observe(this.stack);
     this.el.addEventListener('focusin', () => focusPane(this));
     this.el.addEventListener('pointerdown', () => focusPane(this), true);
+    // Files of the tree are opened where they are left.
+    this.el.addEventListener('dragover', (e) => { if (e.dataTransfer!.types.includes(TYPE)) { e.preventDefault(); e.stopPropagation(); e.dataTransfer!.dropEffect = 'copy'; } }, true);
+    this.el.addEventListener('drop', (e) => {
+      const data = e.dataTransfer!.getData(TYPE);
+      if (!data) return;
+      e.preventDefault();
+      e.stopPropagation();
+      focusPane(this);
+      attempt(async () => { for (const p of (JSON.parse(data) as { paths: string[] }).paths) await openFile(p); });
+    }, true);
     extensions.forEach((f) => f(this.editor));
   }
 

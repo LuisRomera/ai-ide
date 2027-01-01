@@ -1,0 +1,298 @@
+# Proyecto
+project | Este proyecto | proyecto | projects describe {account}
+  vars name=name id=projectId created=createTime
+  cols Estado=lifecycleState; ID=projectId; Número=projectNumber; Etiquetas=labels
+  do Cambiar el nombre | projects update {id} --name=<Nombre>
+  tab Facturación | billing projects describe {id}
+  tab Organización y carpetas | projects get-ancestors {id}
+api | API activadas | API | services list --enabled
+  vars name=config.title|config.name id=config.name
+  cols Estado=state; ID=config.name
+  new Activar una | services enable <API?run.googleapis.com>
+  del Desactivar | services disable {id}
+iam | Permisos | permiso | projects get-iam-policy {account} | bindings[]
+  vars name=role id=role
+  cols Quién=members
+  show iam roles describe {id}
+  new Dar un permiso | projects add-iam-policy-binding {account} --member=<A quién?user:ana@ejemplo.com> --role=<Función=roles/viewer> --condition=None
+  do Quitar a alguien | projects remove-iam-policy-binding {account} --member=<A quién?user:ana@ejemplo.com> --role={id} --condition=None
+serviceaccount | Cuentas de servicio | cuenta de servicio | iam service-accounts list
+  vars name=email id=email
+  cols Nombre visible=displayName; Desactivada=disabled; Descripción=description
+  show iam service-accounts describe {id}
+  do Activar | iam service-accounts enable {id}
+  do Desactivar | iam service-accounts disable {id}
+  new Crear una | iam service-accounts create <Identificador> --display-name=<Nombre visible>
+  del Borrar | iam service-accounts delete {id}
+sakey < serviceaccount | Claves | clave | iam service-accounts keys list --iam-account={up.id}
+  vars name=name~ id=name~ created=validAfterTime
+  cols Tipo=keyType; Caduca=@validBeforeTime
+  term Crear una y guardarla (elige una clave cualquiera) | iam service-accounts keys create <Guardar en={project}/clave.json> --iam-account={up.id}
+  del Borrar | iam service-accounts keys delete {id} --iam-account={up.id}
+asset | Todos los recursos | recurso | asset search-all-resources --scope=projects/{account} --limit=2000
+  vars name=displayName|name~ id=name created=createTime
+  cols Tipo=assetType; Estado=state; Región=location; Etiquetas=labels
+operation | Actividad | suceso | logging read 'logName:"cloudaudit.googleapis.com%2Factivity"' --limit=200 --freshness=<Desde hace:1d,6h,1h,7d,30d>
+  vars name=protoPayload.methodName id=insertId created=timestamp
+  cols Quién=protoPayload.authenticationInfo.principalEmail; Servicio=protoPayload.serviceName; Recurso=protoPayload.resourceName~
+
+# Cómputo
+vm | Máquinas (Compute Engine) | máquina | compute instances list
+  vars name=name id=name zone=zone~ created=creationTimestamp
+  cols Estado=status; Tipo=machineType~; Zona=zone~; IP pública=networkInterfaces[].accessConfigs[].natIP; IP=networkInterfaces[].networkIP
+  show compute instances describe {id} --zone={zone}
+  tab Arranque | compute instances get-serial-port-output {id} --zone={zone}
+  term Terminal dentro | compute ssh {id} --zone={zone}
+  do Arrancar | compute instances start {id} --zone={zone} --async
+  do Parar | compute instances stop {id} --zone={zone} --async
+  do Suspender | compute instances suspend {id} --zone={zone} --async
+  do Reanudar | compute instances resume {id} --zone={zone} --async
+  do Reiniciar de golpe | compute instances reset {id} --zone={zone}
+  do Cambiar el tipo (tiene que estar parada) | compute instances set-machine-type {id} --zone={zone} --machine-type=<Tipo?e2-medium>
+  do Poner etiquetas | compute instances add-labels {id} --zone={zone} --labels=<Etiquetas?clave=valor>
+  new Crear una máquina | compute instances create <Nombre> --zone=<Zona=europe-west1-b> --machine-type=<Tipo=e2-micro> --image-family=<Sistema=debian-12> --image-project=<De=debian-cloud>
+  del Borrar | compute instances delete {id} --zone={zone}
+mig | Grupos de máquinas | grupo | compute instance-groups managed list
+  vars name=name id=name zone=zone~|region~ where=zone
+  cols #Máquinas=targetSize; Dónde=zone~|region~; Plantilla=instanceTemplate~
+  do Cambiar cuántas hay (por zona) | compute instance-groups managed resize {id} --zone={zone} --size=<Máquinas>
+run | Cloud Run | servicio | run services list
+  vars name=metadata.name id=metadata.name region=metadata.labels.cloud\.googleapis\.com/location created=metadata.creationTimestamp url=status.url
+  cols Estado=status.conditions[0].status; Dirección=status.url; Región=metadata.labels.cloud\.googleapis\.com/location; Imagen=spec.template.spec.containers[].image
+  show run services describe {id} --region={region}
+  follow Logs | beta run services logs tail {id} --region={region}
+  tab Últimos logs | run services logs read {id} --region={region} --limit=200
+  tab Revisiones | run revisions list --service={id} --region={region}
+  do Cambiar la imagen | run services update {id} --region={region} --image=<Imagen>
+  do Cambiar variables | run services update {id} --region={region} --update-env-vars=<Variables?CLAVE=valor,OTRA=valor>
+  do Escalar | run services update {id} --region={region} --min-instances=<Mínimo=0> --max-instances=<Máximo=10>
+  do Mandar todo a la última versión | run services update-traffic {id} --region={region} --to-latest
+  web {url}
+  new Desplegar una imagen | run deploy <Nombre> --image=<Imagen> --region=<Región=europe-west1> --no-allow-unauthenticated
+  del Borrar | run services delete {id} --region={region}
+runjob | Tareas de Cloud Run | tarea | run jobs list
+  vars name=metadata.name id=metadata.name region=metadata.labels.cloud\.googleapis\.com/location created=metadata.creationTimestamp
+  cols Región=metadata.labels.cloud\.googleapis\.com/location; #Veces=status.executionCount
+  show run jobs describe {id} --region={region}
+  tab Ejecuciones | run jobs executions list --job={id} --region={region}
+  do Ejecutar | run jobs execute {id} --region={region} --async
+  del Borrar | run jobs delete {id} --region={region}
+function | Functions | función | functions list
+  vars name=name~ id=name~ region=location|name:-3 created=updateTime url=serviceConfig.uri|httpsTrigger.url
+  cols Estado=state|status; Entorno=buildConfig.runtime|runtime; Dirección=serviceConfig.uri|httpsTrigger.url
+  show functions describe {id} --region={region}
+  tab Últimos logs | functions logs read {id} --region={region} --limit=200
+  do! Llamar | functions call {id} --region={region} --data=<Datos={}>
+  web {url}
+  del Borrar | functions delete {id} --region={region}
+gke | Kubernetes (GKE) | clúster | container clusters list
+  vars name=name id=name region=location created=createTime
+  cols Estado=status; Versión=currentMasterVersion; #Nodos=currentNodeCount; Región=location; Autopilot=autopilot.enabled
+  show container clusters describe {id} --location={region}
+  k8s gke
+  do Cambiar cuántos nodos tiene un grupo | container clusters resize {id} --location={region} --node-pool=<Grupo de nodos=default-pool> --num-nodes=<Nodos> --async
+  do Pasar el plano de control a otra versión | container clusters upgrade {id} --location={region} --master --cluster-version=<Versión> --async
+  del Borrar | container clusters delete {id} --location={region} --async
+gkepool < gke | Grupos de nodos | grupo de nodos | container node-pools list --cluster={up.id} --location={up.region}
+  vars name=name id=name
+  cols Estado=status; Tipo=config.machineType; #Nodos=initialNodeCount; Versión=version
+  show container node-pools describe {id} --cluster={up.id} --location={up.region}
+  del Borrar | container node-pools delete {id} --cluster={up.id} --location={up.region} --async
+appengine | App Engine | versión | app versions list
+  vars name=id id=id service=service
+  cols Estado=version.servingStatus; Servicio=service; #Tráfico=traffic_split; Entorno=version.runtime
+  do Arrancar | app versions start {id} --service={service}
+  do Parar | app versions stop {id} --service={service}
+  del Borrar | app versions delete {id} --service={service}
+disk | Discos | disco | compute disks list
+  vars name=name id=name zone=zone~ created=creationTimestamp
+  cols Estado=status; #GB=sizeGb; Tipo=type~; Lo usa=users~; Zona=zone~
+  show compute disks describe {id} --zone={zone}
+  do Ampliar | compute disks resize {id} --zone={zone} --size=<GB>
+  do Crear una instantánea | compute snapshots create <Nombre> --source-disk={id} --source-disk-zone={zone} --async
+  del Borrar | compute disks delete {id} --zone={zone}
+snapshot | Instantáneas | instantánea | compute snapshots list
+  vars name=name id=name created=creationTimestamp
+  cols Estado=status; #GB=diskSizeGb; Disco=sourceDisk~
+  show compute snapshots describe {id}
+  del Borrar | compute snapshots delete {id}
+artifact | Artifact Registry | repositorio | artifacts repositories list
+  vars name=name~ id=name~ region=name:-3 created=createTime
+  cols Tipo=format; Región=name:-3; %Tamaño=sizeBytes; Descripción=description
+  show artifacts repositories describe {id} --location={region}
+  new Crear un repositorio | artifacts repositories create <Nombre> --repository-format=<Tipo:docker,npm,python,maven,apt,generic> --location=<Región=europe-west1>
+  del Borrar | artifacts repositories delete {id} --location={region}
+artimage < artifact | Imágenes de Docker | imagen | artifacts docker images list {up.region}-docker.pkg.dev/{account}/{up.id} --include-tags --limit=1000
+  vars name=package~ id=version ref=package created=createTime
+  cols Versiones=tags; Digest=version
+  del Borrar | artifacts docker images delete {ref}@{id} --delete-tags
+build | Cloud Build | construcción | builds list --region=<Región=global> --limit=200
+  vars name=substitutions.REPO_NAME|id id=id created=createTime
+  cols Estado=status; Rama=substitutions.BRANCH_NAME; Terminó=@finishTime; Imágenes=images
+  show builds describe {id} --region=<Región=global>
+  tab Log | builds log {id} --region=<Región=global>
+  do Parar | builds cancel {id} --region=<Región=global>
+
+# Datos
+bucket | Cloud Storage | cubo | storage buckets list
+  vars name=name id=name created=creation_time
+  cols Región=location; Clase=default_storage_class; Acceso público=public_access_prevention
+  show storage buckets describe gs://{id}
+  tab Quién puede entrar | storage buckets get-iam-policy gs://{id}
+  do Cerrar al público | storage buckets update gs://{id} --public-access-prevention
+  term Subir una carpeta entera | storage rsync <Carpeta={project}> gs://{id}/<En la carpeta=> --recursive
+  new Crear un cubo | storage buckets create gs://<Nombre> --location=<Región=europe-west1>
+  del Borrar (tiene que estar vacío) | storage buckets delete gs://{id}
+object < bucket | Archivos | archivo | storage objects list gs://{up.id}/<Empieza por=>** --limit=1000
+  vars name=name id=name created=creation_time
+  cols %Tamaño=size; Tipo=content_type; Clase=storage_class
+  show storage objects describe gs://{up.id}/{id}
+  term Bajar | storage cp gs://{up.id}/{id} <Guardar en={project}/{base}>
+  new Subir un archivo | storage cp <Archivo={project}/> gs://{up.id}/<En la carpeta=>
+  del Borrar | storage rm gs://{up.id}/{id}
+sql | Cloud SQL | servidor | sql instances list
+  vars name=name id=name created=createTime
+  cols Estado=state; Arranque=settings.activationPolicy; Versión=databaseVersion; Tamaño=settings.tier; Dirección=ipAddresses[].ipAddress; Región=region
+  show sql instances describe {id}
+  tab Usuarios | sql users list --instance={id}
+  tab Copias | sql backups list --instance={id}
+  tab Operaciones | sql operations list --instance={id} --limit=50
+  do Arrancar | sql instances patch {id} --activation-policy=ALWAYS --async
+  do Parar | sql instances patch {id} --activation-policy=NEVER --async
+  do Reiniciar | sql instances restart {id} --async
+  do Hacer una copia | sql backups create --instance={id} --async
+  del Borrar | sql instances delete {id} --async
+sqldb < sql | Bases de datos | base de datos | sql databases list --instance={up.id}
+  vars name=name id=name
+  cols Juego de caracteres=charset; Orden=collation
+  new Crear | sql databases create <Nombre> --instance={up.id}
+  del Borrar | sql databases delete {id} --instance={up.id}
+spanner | Spanner | instancia | spanner instances list
+  vars name=displayName id=name~
+  cols Estado=state; #Nodos=nodeCount; Configuración=config~
+  show spanner instances describe {id}
+  tab Bases de datos | spanner databases list --instance={id}
+firestore | Firestore | base de datos | firestore databases list
+  vars name=name~ id=name~ created=createTime
+  cols Tipo=type; Región=locationId; Edición=databaseEdition
+  show firestore databases describe --database={id}
+redis | Memorystore (Redis) | caché | redis instances list --region=<Región=europe-west1>
+  vars name=name~ id=name~ region=name:-3 created=createTime
+  cols Estado=state; Versión=redisVersion; #GB=memorySizeGb; Dirección=host; #Puerto=port
+  show redis instances describe {id} --region={region}
+  del Borrar | redis instances delete {id} --region={region} --async
+
+# Red
+network | Redes | red | compute networks list
+  vars name=name id=name created=creationTimestamp
+  cols Subredes automáticas=autoCreateSubnetworks; Rutas=routingConfig.routingMode
+  show compute networks describe {id}
+  new Crear una red | compute networks create <Nombre> --subnet-mode=<Subredes:custom,auto>
+  del Borrar | compute networks delete {id}
+subnet | Subredes | subred | compute networks subnets list
+  vars name=name id=name region=region~ created=creationTimestamp
+  cols Red=network~; Direcciones=ipCidrRange; Región=region~
+  show compute networks subnets describe {id} --region={region}
+  new Crear una subred | compute networks subnets create <Nombre> --network=<Red> --region=<Región=europe-west1> --range=<Direcciones=10.10.0.0/24>
+  del Borrar | compute networks subnets delete {id} --region={region}
+firewall | Cortafuegos | regla | compute firewall-rules list
+  vars name=name id=name created=creationTimestamp
+  cols Red=network~; Sentido=direction; #Prioridad=priority; Desde=sourceRanges; Permite=allowed; Desactivada=disabled
+  show compute firewall-rules describe {id}
+  do Activar | compute firewall-rules update {id} --no-disabled
+  do Desactivar | compute firewall-rules update {id} --disabled
+  new Dejar entrar | compute firewall-rules create <Nombre> --network=<Red=default> --allow=<Puertos?tcp:443> --source-ranges=<Desde?203.0.113.7/32>
+  del Borrar | compute firewall-rules delete {id}
+address | IP fijas | IP | compute addresses list
+  vars name=name id=name region=region~ created=creationTimestamp
+  cols Estado=status; IP=address; Tipo=addressType; La usa=users~; Región=region~
+  del Soltar (de una región) | compute addresses delete {id} --region={region}
+forwarding | Balanceadores | regla de entrada | compute forwarding-rules list
+  vars name=name id=name created=creationTimestamp
+  cols IP=IPAddress; Puertos=portRange|ports; Destino=target~|backendService~; Tipo=loadBalancingScheme
+dns | Zonas DNS | zona | dns managed-zones list
+  vars name=dnsName id=name created=creationTime
+  cols ID=name; Visible=visibility; Servidores=nameServers; Descripción=description
+  show dns managed-zones describe {id}
+  del Borrar | dns managed-zones delete {id}
+dnsrec < dns | Registros | registro | dns record-sets list --zone={up.id}
+  vars name=name id=name type=type
+  cols Tipo=type; #TTL=ttl; Valores=rrdatas
+  new Crear uno | dns record-sets create <Nombre completo> --zone={up.id} --type=<Tipo:A,AAAA,CNAME,TXT,MX> --ttl=<Segundos=300> --rrdatas=<Valor>
+  del Borrar | dns record-sets delete {id} --zone={up.id} --type={type}
+
+# Mensajería y flujos
+topic | Pub/Sub, temas | tema | pubsub topics list
+  vars name=name~ id=name~
+  cols Etiquetas=labels
+  show pubsub topics describe {id}
+  tab Suscripciones | pubsub topics list-subscriptions {id}
+  do Publicar | pubsub topics publish {id} --message=<Mensaje>
+  new Crear un tema | pubsub topics create <Nombre>
+  del Borrar | pubsub topics delete {id}
+subscription | Pub/Sub, suscripciones | suscripción | pubsub subscriptions list
+  vars name=name~ id=name~
+  cols Estado=state; Tema=topic~; Manda a=pushConfig.pushEndpoint; #Segundos para confirmar=ackDeadlineSeconds
+  show pubsub subscriptions describe {id}
+  do! Ver mensajes sin confirmarlos | pubsub subscriptions pull {id} --limit=20
+  new Crear una suscripción | pubsub subscriptions create <Nombre> --topic=<Tema>
+  del Borrar | pubsub subscriptions delete {id}
+scheduler | Cloud Scheduler | tarea | scheduler jobs list --location=<Región=europe-west1>
+  vars name=name~ id=name~ region=name:-3
+  cols Estado=state; Cuándo=schedule; Última vez=@lastAttemptTime; Próxima=@scheduleTime
+  show scheduler jobs describe {id} --location={region}
+  do Ejecutar ahora | scheduler jobs run {id} --location={region}
+  do Pausar | scheduler jobs pause {id} --location={region}
+  do Reanudar | scheduler jobs resume {id} --location={region}
+  del Borrar | scheduler jobs delete {id} --location={region}
+tasks | Cloud Tasks | cola | tasks queues list --location=<Región=europe-west1>
+  vars name=name~ id=name~ region=name:-3
+  cols Estado=state
+  show tasks queues describe {id} --location={region}
+  do Pausar | tasks queues pause {id} --location={region}
+  do Reanudar | tasks queues resume {id} --location={region}
+  del Vaciar | tasks queues purge {id} --location={region}
+workflow | Workflows | flujo | workflows list --location=<Región=europe-west1>
+  vars name=name~ id=name~ region=name:-3 created=createTime
+  cols Estado=state; Cambiado=@updateTime
+  show workflows describe {id} --location={region}
+  tab Ejecuciones | workflows executions list {id} --location={region} --limit=100
+  do Ejecutar | workflows execute {id} --location={region} --data=<Datos={}>
+
+# Seguridad
+secret | Secretos | secreto | secrets list
+  vars name=name~ id=name~ created=createTime
+  cols Etiquetas=labels
+  show secrets describe {id}
+  hidden Valor | secrets versions access latest --secret={id} --format=get(payload.data.decode(base64).decode(utf-8))
+  do Poner otro valor | secrets versions add {id} --data-file=<!Valor>
+  new Crear un secreto | secrets create <Nombre> --data-file=<!Valor>
+  del Borrar | secrets delete {id}
+secretver < secret | Versiones | versión | secrets versions list {up.id}
+  vars name=name~ id=name~ created=createTime
+  cols Estado=state
+  do Activar | secrets versions enable {id} --secret={up.id}
+  do Desactivar | secrets versions disable {id} --secret={up.id}
+  del Destruir | secrets versions destroy {id} --secret={up.id}
+kms | Claves de cifrado (KMS) | anillo | kms keyrings list --location=<Región=global>
+  vars name=name~ id=name~ region=name:-3 created=createTime
+  tab Claves | kms keys list --keyring={id} --location={region}
+
+# Supervisión e IA
+log | Logs | línea | logging read <Filtro=severity=ERROR OR severity=CRITICAL> --limit=300 --freshness=<Desde hace:1h,6h,1d,7d>
+  vars name=textPayload|jsonPayload.message|protoPayload.methodName|logName~ id=insertId created=timestamp
+  cols Gravedad=severity; De=resource.type; Log=logName~
+logmetric | Métricas de logs | métrica | logging metrics list
+  vars name=name id=name created=createTime
+  cols Filtro=filter; Descripción=description
+  del Borrar | logging metrics delete {id}
+uptime | Comprobaciones de disponibilidad | comprobación | monitoring uptime list-configs
+  vars name=displayName id=name
+  cols Cada=period; Máquina=monitoredResource.labels.host; Ruta=httpCheck.path
+vertex | Vertex AI, modelos | modelo | ai models list --region=<Región=europe-west1>
+  vars name=displayName id=name~ created=createTime
+  cols ID=name~; Descripción=description
+endpoint | Vertex AI, puntos de conexión | punto de conexión | ai endpoints list --region=<Región=europe-west1>
+  vars name=displayName id=name~ region=name:-3 created=createTime
+  cols ID=name~; Modelos=deployedModels[].displayName
+  show ai endpoints describe {id} --region={region}

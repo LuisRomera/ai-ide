@@ -1,3 +1,4 @@
+import { keyText } from '../commands';
 import type { Connection } from '../api';
 import { attempt, confirm, copy, h, icon, MenuItem, toast } from '../dom';
 import { ask, keepOptions, label, refresh, row, tell } from '../database';
@@ -33,7 +34,7 @@ function destinationRow(c: Connection, d: Destination) {
   const mine = own(c).some((x) => x.name === d.name && x.topic === d.topic);
   const open = () => (d.topic ? topicPage(c, d) : queuePage(c, d));
   return row(`${c.id}/${d.topic ? 'topics' : 'queues'}/${d.name}`, 2, [icon(d.topic ? 'topic' : 'queue'), ...label(d.name)], { open, title: `${d.name}\nDoble clic para ver los mensajes`, menu: (): (MenuItem | null)[] => [
-    { label: d.topic ? 'Escuchar' : 'Ver los mensajes', key: 'Intro', run: open }, { label: 'Enviar un mensaje…', run: () => write(c, d) }, { label: 'Copiar el nombre', run: () => copy(d.name) },
+    { label: d.topic ? 'Escuchar' : 'Ver los mensajes', key: keyText('list-open'), run: open }, { label: 'Enviar un mensaje…', run: () => write(c, d) }, { label: 'Copiar el nombre', run: () => copy(d.name) },
     ...(mine ? [{ label: 'Quitar de la lista', run: async () => { await keep(c, own(c).filter((x) => x.name !== d.name || x.topic !== d.topic)); await refresh(c); } }] : []),
     ...(d.topic ? [] : [null, { label: 'Vaciar la cola…', danger: true, run: () => purge(c, d) }])] });
 }

@@ -6,7 +6,7 @@ use regex::Regex;
 use serde::Serialize;
 use std::{collections::{HashMap, HashSet}, fs, path::{Path, PathBuf}, sync::Mutex};
 
-const MAX: usize = 12;
+const MAX: usize = 20;
 const MAX_SIZE: u64 = 3 * 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
@@ -40,6 +40,14 @@ const RARE: &[&str] = &["cmath", "cProfile", "profile", "pdb", "typing_extension
 struct Place {
     dir: PathBuf,
     source: Source,
+    /// If not empty, only these of what is in the folder.
+    only: Vec<String>,
+}
+
+impl Place {
+    fn new(dir: PathBuf, source: Source) -> Self {
+        Self { dir, source, only: vec![] }
+    }
 }
 
 #[derive(Default)]
@@ -128,12 +136,22 @@ fn scan(place: &Place, skip: &[PathBuf], name: &str, patterns: &Patterns, found:
     if !project {
         walk.standard_filters(false);
     }
-    let (without, top) = (skip.to_vec(), place.dir.clone());
+    let (without, top, only) = (skip.to_vec(), place.dir.clone(), place.only.clone());
     walk.require_git(false).filter_entry(move |e| {
         let n = e.file_name().to_string_lossy();
         let folder = e.file_type().is_some_and(|t| t.is_dir());
-        if e.path() == top || !folder {
+        if e.path() == top {
             return true;
+        }
+        if e.depth() == 1 && !only.is_empty() && !only.iter().any(|o| n.split('.').next() == Some(o)) {
+            return false;
+        }
+        if !folder {
+            return true;
+        }
+        // Copies left by packing it.
+        if project && ["build", "dist"].contains(&&*n) && ["setup.py", "pyproject.toml"].iter().any(|f| e.path().with_file_name(f).is_file()) {
+            return false;
         }
         // An environment inside the project is not part of it.
         is_name(&n) && !["__pycache__", "node_modules", "site-packages"].contains(&&*n) && (project || !["tests", "test", "pip", "lib2to3", "idlelib"].contains(&&*n)) && !without.iter().any(|s| s == e.path()) && !e.path().join("pyvenv.cfg").exists()
@@ -202,7 +220,8 @@ pub fn find(root: &Path, file: &str, name: &str) -> Result<Vec<Candidate>> {
         all.sort_by_key(|p| std::cmp::Reverse(p.components().count()));
         all
     };
-    let mut places: Vec<Place> = own.iter().map(|d| Place { dir: d.clone(), source: Source::Project }).collect();
+    let mut places: Vec<Place> = own.iter().map(|d| Place::new(d.clone(), Source::Project)).collect();
+    let mut asked = HashMap::new();
     let mut skip = own.clone();
     skip.push(path.clone());
     if let Some((version, stdlib, paths)) = python::interpreter(root, dir).and_then(|exe| libraries::python_paths(root, &exe)) {
@@ -210,21 +229,24 @@ pub fn find(root: &Path, file: &str, name: &str) -> Result<Vec<Candidate>> {
         let stubs = tools::dir().join("pyright/node_modules/pyright/dist/typeshed-fallback/stdlib");
         if stubs.is_dir() {
             skip.extend(missing(&stubs, &version));
-            places.push(Place { dir: stubs, source: Source::Standard });
+            places.push(Place::new(stubs, Source::Standard));
         } else {
-            places.push(Place { dir: stdlib.clone(), source: Source::Standard });
+            places.push(Place::new(stdlib.clone(), Source::Standard));
         }
-        places.extend(paths.into_iter().filter(|p| p.is_dir() && *p != stdlib && !p.ends_with("lib-dynload") && !own.contains(p)).map(|dir| Place { dir, source: Source::Library }));
+        asked = python::asked(&paths);
+        places.extend(python::linked(&paths).into_iter().filter(|l| !own.contains(&l.dir)).map(|l| Place { dir: l.dir, source: Source::Library, only: l.names }));
+        places.extend(paths.into_iter().filter(|p| p.is_dir() && *p != stdlib && !p.ends_with("lib-dynload") && !own.contains(p)).map(|dir| Place::new(dir, Source::Library)));
     }
     let patterns = Patterns::new(name);
     let found = Mutex::new(Found::default());
     for p in &places {
         scan(p, &skip, name, &patterns, &found);
     }
-    Ok(rank(name, found.into_inner().unwrap(), &places))
+    Ok(rank(name, found.into_inner().unwrap(), &places, &asked))
 }
 
-fn rank(name: &str, found: Found, places: &[Place]) -> Vec<Candidate> {
+/// `asked` says which libraries come first: a project uses those, more than what they bring along.
+fn rank(name: &str, found: Found, places: &[Place], asked: &HashMap<String, u8>) -> Vec<Candidate> {
     let mut all: Vec<(Source, String, bool)> = Vec::new();
     for (source, module, itself) in found.modules {
         if !itself {
@@ -238,7 +260,7 @@ fn rank(name: &str, found: Found, places: &[Place]) -> Vec<Candidate> {
     let shown: HashSet<_> = all.iter().filter(|a| !a.2).map(|(s, m, _)| (*s, m.clone())).collect();
     // The name is offered once for each library: from the package that gives it, not from its insides.
     all.retain(|(s, m, itself)| *s == Source::Project || *itself || !m.match_indices('.').any(|(i, _)| shown.contains(&(*s, m[..i].to_string()))));
-    all.sort_by_cached_key(|(s, m, itself)| (*s, !(*itself && m == name), RARE.contains(&m.as_str()), m.matches('.').count(), m.clone()));
+    all.sort_by_cached_key(|(s, m, itself)| (*s, !(*itself && m == name), asked.get(m.split('.').next().unwrap_or_default()).copied().unwrap_or(2), RARE.contains(&m.as_str()), m.matches('.').count(), m.clone()));
     let exists = |module: &str| {
         let rel = module.replace('.', "/");
         places.iter().find(|p| ["/__init__.py", "/__init__.pyi", ".py", ".pyi"].iter().any(|e| p.dir.join(format!("{rel}{e}")).is_file())).map(|p| p.source)
@@ -252,7 +274,7 @@ fn rank(name: &str, found: Found, places: &[Place]) -> Vec<Candidate> {
     let mut out: Vec<Candidate> = Vec::new();
     for c in alias.chain(rest) {
         let n = each.entry(c.source).or_default();
-        if *n < MAX / 2 && !out.contains(&c) {
+        if *n < if c.source == Source::Library { 10 } else { 6 } && !out.contains(&c) {
             *n += 1;
             out.push(c);
         }
@@ -276,13 +298,20 @@ mod tests {
         write("lib/tienda/_cosas.py", "if True:\n    def suelta(): pass\nelse:\n    x = 1\n");
         write("lib/tienda/publico.py", "class Otra:\n    suelta = 1\n");
         write("lib/tienda/util.py", "");
-        let places = [Place { dir: t.path().join("app"), source: Source::Project }, Place { dir: t.path().join("lib"), source: Source::Library }];
+        write("lib/a.py", "class Config: pass\n");
+        write("lib/z/b/c.py", "class Config: pass\n");
+        write("lib/build/d.py", "class Config: pass\n");
+        write("app/setup.py", "");
+        write("app/build/lib/modelos.py", "class Pedido: pass\n");
+        let places = [Place::new(t.path().join("app"), Source::Project), Place { dir: t.path().join("lib"), source: Source::Library, only: vec!["tienda".into(), "a".into(), "z".into()] }];
         let of = |name: &str| {
             let found = Mutex::new(Found::default());
             places.iter().for_each(|p| scan(p, &[], name, &Patterns::new(name), &found));
-            rank(name, found.into_inner().unwrap(), &places).into_iter().map(|c| format!("{}:{}", c.module, c.name)).collect::<Vec<_>>()
+            rank(name, found.into_inner().unwrap(), &places, &HashMap::from([("z".to_string(), 0)])).into_iter().map(|c| format!("{}:{}", c.module, c.name)).collect::<Vec<_>>()
         };
         assert_eq!(of("Pedido"), ["modelos:Pedido", "tienda:Pedido"]);
+        // First that of the library somebody asked for.
+        assert_eq!(of("Config"), ["z.b.c:Config", "a:Config"]);
         assert_eq!(of("Otro"), Vec::<String>::new());
         assert_eq!(of("suelta"), ["tienda:suelta"]);
         assert_eq!(of("Otra"), ["tienda:Otra"]);

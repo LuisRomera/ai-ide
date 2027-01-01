@@ -100,7 +100,8 @@ pub fn find(language: &str, root: &Path) -> Server {
 fn options(language: &str, root: &Path, dir: &Path) -> (Value, Value) {
     match language {
         "python" => {
-            let analysis = json!({ "autoSearchPaths": true, "useLibraryCodeForTypes": true, "diagnosticMode": "openFilesOnly" });
+            let linked: Vec<_> = python::linked(&python::packages(root, dir)).into_iter().map(|l| l.dir).collect();
+            let analysis = json!({ "extraPaths": linked, "autoSearchPaths": true, "useLibraryCodeForTypes": true, "diagnosticMode": "openFilesOnly" });
             (json!({}), json!({ "python": { "pythonPath": python::interpreter(root, dir), "analysis": analysis }, "python.analysis": analysis }))
         }
         "java" => {

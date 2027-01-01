@@ -1,8 +1,10 @@
+import { keyText } from '../commands';
 import type { Connection } from '../api';
 import { attempt, copy, h, icon, MenuItem, toast } from '../dom';
 import { ask, label, refresh, row } from '../database';
 import { openPage, Page, dropPages } from '../tabs';
 import { area, Browser, button, check, columns, copyButton, download, facts, field, form, input, now, plural, poll, section, select, Service, sure, text, time, whole } from './common';
+import { locale } from '../i18n';
 
 interface Broker { id: number; host: string; rack: string | null; controller: boolean }
 interface Topic { name: string; partitions: number; internal: boolean }
@@ -25,7 +27,7 @@ export const kafka: Service = {
     row(`${c.id}/topics`, 1, [icon('topic'), ...label('Temas')], { load: () => topicRows(c), menu: () => [{ label: 'Crear un tema…', run: () => createTopic(c) }, { label: 'Actualizar', run: () => refresh(c) }] }),
     row(`${c.id}/groups`, 1, [icon('group'), ...label('Consumidores')], { load: async () => (await ask<{ name: string; state: string }[]>(c, 'groups')).map((g) => row(`${c.id}/groups/${g.name}`, 2, [icon('group'), ...label(g.name, STATES[g.state] ?? g.state)], {
       open: () => groupPage(c, g.name), title: `${g.name}\nDoble clic para ver su retraso`,
-      menu: () => [{ label: 'Ver offsets y retraso', key: 'Intro', run: () => groupPage(c, g.name) }, { label: 'Cambiar los offsets…', run: () => changeOffsets(c, g.name) }, { label: 'Copiar el nombre', run: () => copy(g.name) }, null, { label: 'Borrar el grupo…', danger: true, run: () => deleteGroup(c, g.name) }],
+      menu: () => [{ label: 'Ver offsets y retraso', key: keyText('list-open'), run: () => groupPage(c, g.name) }, { label: 'Cambiar los offsets…', run: () => changeOffsets(c, g.name) }, { label: 'Copiar el nombre', run: () => copy(g.name) }, null, { label: 'Borrar el grupo…', danger: true, run: () => deleteGroup(c, g.name) }],
     })) }),
   ],
   menu: (c) => [{ label: 'Crear un tema…', run: () => createTopic(c) }],
@@ -42,7 +44,7 @@ async function topicRows(c: Connection) {
 }
 
 const topicMenu = (c: Connection, topic: string): (MenuItem | null)[] => [
-  { label: 'Ver los mensajes', key: 'Intro', run: () => topicPage(c, topic) }, { label: 'Publicar un mensaje…', run: () => produce(c, topic) }, null,
+  { label: 'Ver los mensajes', key: keyText('list-open'), run: () => topicPage(c, topic) }, { label: 'Publicar un mensaje…', run: () => produce(c, topic) }, null,
   { label: 'Particiones', run: () => topicPage(c, topic, 'partitions') }, { label: 'Configuración', run: () => topicPage(c, topic, 'config') }, { label: 'Añadir particiones…', run: () => addPartitions(c, topic) }, { label: 'Copiar el nombre', run: () => copy(topic) }, null,
   { label: 'Vaciar el tema…', danger: true, run: async () => {
     if (!(await sure('Vaciar el tema', `Se borrarán todos los mensajes de ${topic}. No se puede deshacer.`, 'Vaciar', topic))) return;
@@ -252,7 +254,7 @@ function configView(c: Connection, of: { topic?: string; broker?: string }) {
     const value = input({ value: k.value ?? '', class: 'mono' });
     await form('Cambiar la configuración', 'Guardar', [field(k.name, value)], async () => { await ask(c, 'setConfig', { ...of, name: k.name, value: value.value }); await load(); });
   };
-  const view: Browser = new Browser({ open: change, menu: (r) => [{ label: 'Cambiar…', key: 'Intro', disabled: shown[r].fixed, run: () => change(r) }, { label: 'Volver al valor por defecto', disabled: !shown[r].changed, run: async () => { await ask(c, 'setConfig', { ...of, name: shown[r].name, value: null }); await load(); } }] });
+  const view: Browser = new Browser({ open: change, menu: (r) => [{ label: 'Cambiar…', key: keyText('list-open'), disabled: shown[r].fixed, run: () => change(r) }, { label: 'Volver al valor por defecto', disabled: !shown[r].changed, run: async () => { await ask(c, 'setConfig', { ...of, name: shown[r].name, value: null }); await load(); } }] });
   const draw = () => {
     shown = all.filter((k) => k.name.includes(filter.value.trim().toLowerCase()));
     view.show({ columns: columns('Nombre', 'Valor', 'Origen'), rows: shown.map((k) => [k.name, k.value, k.changed ? 'Cambiado' : 'Por defecto']), more: false }, 'Doble clic para cambiar un valor');
@@ -271,13 +273,13 @@ function groupPage(c: Connection, group: string) {
   openPage(`view:${c.id}/groups/${group}#`, group, 'group', () => {
     let shown: Lag[] = [];
     const change = (r: number): Promise<void> => changeOffsets(c, group, shown[r], load);
-    const view: Browser = new Browser({ open: change, menu: (r) => [{ label: 'Cambiar el offset…', key: 'Intro', run: () => change(r) }, { label: 'Ver los mensajes', run: () => topicPage(c, shown[r].topic, 'messages', shown[r].partition) }] });
+    const view: Browser = new Browser({ open: change, menu: (r) => [{ label: 'Cambiar el offset…', key: keyText('list-open'), run: () => change(r) }, { label: 'Ver los mensajes', run: () => topicPage(c, shown[r].topic, 'messages', shown[r].partition) }] });
     const read = async () => {
       const g = await ask<{ state: string; members: number; coordinator: string; rows: Lag[] }>(c, 'group', { group });
       shown = g.rows;
       view.show({ columns: columns('Tema', ['Partición', 'number'], ['Inicio', 'number'], ['Fin', 'number'], ['Offset', 'number'], ['Retraso', 'number'], 'Consumidor'),
         rows: g.rows.map((p) => [p.topic, p.partition, p.start, p.end, p.offset, p.lag, p.owner].map((x) => (x === null || x === undefined ? null : String(x)))), more: false },
-      `${STATES[g.state] ?? g.state}${g.members ? ` · ${plural(g.members, 'consumidor', 'consumidores')}` : ''} · retraso total ${g.rows.reduce((a, p) => a + (p.lag ?? 0), 0).toLocaleString('es')}`);
+      `${STATES[g.state] ?? g.state}${g.members ? ` · ${plural(g.members, 'consumidor', 'consumidores')}` : ''} · retraso total ${g.rows.reduce((a, p) => a + (p.lag ?? 0), 0).toLocaleString(locale)}`);
     };
     const load = (): Promise<unknown> => view.wait(read);
     let stop: (() => void) | null = null;

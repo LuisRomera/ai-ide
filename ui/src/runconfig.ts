@@ -1,11 +1,12 @@
 import { api, basename, dirname, RunConfig, RunField, RunType } from './api';
 import { debounce, dialog, h, iconButton } from './dom';
 import { envEditor } from './envvars';
+import { $s } from './i18n';
 
 let catalogue: Map<string, RunType> | null = null;
 export async function runTypes() {
   const { types, detected } = await api.runTypes();
-  catalogue = new Map(types.map((t) => [t.id, t]));
+  catalogue = new Map(types.map((t) => [t.id, { ...t, name: $s(t.name), group: $s(t.group), fields: t.fields.map((f) => ({ ...f, label: $s(f.label), hint: f.hint && $s(f.hint) })) }]));
   return { types: catalogue, detected };
 }
 export const runType = async (id: string) => (catalogue ?? (await runTypes()).types).get(id);
@@ -128,7 +129,7 @@ export async function editRuns(configs: RunConfig[], chosen: string): Promise<Ru
       let text = '', bad = false, missing: string | undefined;
       try {
         const { config } = await api.runResolve(c);
-        text = config.problem ?? config.command ?? '';
+        text = (config.problem && $s(config.problem)) ?? config.command ?? '';
         bad = !!config.problem;
         missing = config.missing;
         if (!text) text = c.type === 'compound' ? 'Se inician todas a la vez' : config.url ? `Abre ${config.url}` : '';

@@ -4,6 +4,7 @@ import { onDocChange, saveAll } from './docs';
 import { ask, attempt, confirm, copy, dialog, fileIcon, h, iconButton, menu, MenuItem, toast } from './dom';
 import { activeEditor, activePath, compareTexts, compareWithFile } from './tabs';
 import { runCommand } from './terminal';
+import { locale } from './i18n';
 
 export const git: GitStatus = { repo: false, branch: '', upstream: null, ahead: 0, behind: 0, changes: [] };
 /** Set by the commit panel, which owns the status. */
@@ -178,7 +179,7 @@ export async function loadLog() {
   if (!commits.length) list.append(h('p', { class: 'hint' }, 'No hay commits.'));
 }
 
-const COLORS = ['#3574f0', '#5fad65', '#d6a14b', '#c77dbb', '#e0705a', '#42c3d4', '#b3ae60'];
+const COLORS = ['accent', 'term-green', 'term-yellow', 'term-magenta', 'term-red', 'term-cyan', 'term-blue'].map((c) => `var(--${c})`);
 
 /** Draws the branch lines: each lane waits for a commit; a commit hands its lane to its parents. */
 function lanes(list: Commit[]): SVGSVGElement[] {
@@ -262,7 +263,7 @@ function commitMenu(c: Commit): (MenuItem | null)[] {
 export async function localHistory(path: string) {
   const versions = await api.history(path);
   if (!versions.length) return toast('Todavía no hay versiones anteriores de este archivo. Se guardan a medida que lo editas.');
-  const names = versions.map((v) => new Date(v.time).toLocaleString('es', { dateStyle: 'medium', timeStyle: 'medium' }));
+  const names = versions.map((v) => new Date(v.time).toLocaleString(locale, { dateStyle: 'medium', timeStyle: 'medium' }));
   const name = await choose('Historial local', `Versiones de ${basename(path)}`, names, 'Comparar con la actual');
   if (name) await compareWithFile(path, name, await api.historyFile(path, versions[names.indexOf(name)].time));
 }

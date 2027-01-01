@@ -54,7 +54,8 @@ within 60 "The app did not start" up
 start_program
 
 step "In the background, the program goes on"
-says hide
+# The server answers a little before there is a window.
+within 15 "The window is not there" says hide 2>/dev/null
 within 10 "It did not go to the background" hidden
 beats || fail "The program stopped in the background"
 

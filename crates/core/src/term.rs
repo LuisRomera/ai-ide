@@ -71,6 +71,9 @@ pub struct Terminals {
     sessions: Mutex<BTreeMap<u64, Arc<Session>>>,
 }
 
+/// "Where is the cursor?"
+const CURSOR: &[u8] = b"\x1b[6n";
+
 impl Terminals {
     pub fn spawn(&self, spawn: Spawn) -> Result<Arc<Session>> {
         // Debuggers give an absolute folder.
@@ -132,11 +135,24 @@ impl Terminals {
         let s = session.clone();
         std::thread::spawn(move || {
             let mut buf = [0u8; 16 * 1024];
+            // Windows asks where the cursor is, and starts nothing until somebody answers. There
+            // may be no window to do it.
+            let mut asks = if cfg!(windows) { 1024usize } else { 0 };
             while let Ok(n) = reader.read(&mut buf) {
                 if n == 0 {
                     break;
                 }
-                s.push(&buf[..n]);
+                let mut new = &buf[..n];
+                if asks > 0 {
+                    asks = asks.saturating_sub(n);
+                    if let Some(at) = new.windows(CURSOR.len()).position(|w| w == CURSOR) {
+                        s.push(&new[..at]);
+                        let _ = s.write(b"\x1b[1;1R");
+                        new = &new[at + CURSOR.len()..];
+                        asks = 0;
+                    }
+                }
+                s.push(new);
             }
         });
         let s = session.clone();
@@ -329,6 +345,25 @@ fn shell_command(command: Option<&str>, id: u64) -> Result<CommandBuilder> {
         }
         None => CommandBuilder::new(login_shell()),
     })
+}
+
+#[cfg(all(test, windows))]
+mod windows_tests {
+    use super::*;
+
+    #[test]
+    fn starts_without_a_window() {
+        let t = Terminals::default();
+        let s = t.spawn(Spawn { root: std::env::temp_dir(), command: Some("echo hola".into()), argv: None, env: BTreeMap::new(), cwd: String::new(), title: String::new(), cols: 80, rows: 24 }).unwrap();
+        for _ in 0..200 {
+            if s.exited() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let out = String::from_utf8_lossy(&s.read(0, usize::MAX).0).into_owned();
+        assert!(s.exited() && out.contains("hola"), "{out:?}");
+    }
 }
 
 #[cfg(all(test, unix))]

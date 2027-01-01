@@ -1,12 +1,12 @@
 {
   "name": "ai-ide-ui",
   "private": true,
-  "version": "0.0.2",
+  "version": "0.1.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "check": "tsc --noEmit",
-    "build": "tsc --noEmit && vite build"
+    "build": "tsc --noEmit && node --max-old-space-size=4096 node_modules/vite/bin/vite.js build"
   },
   "dependencies": {
     "@fontsource-variable/jetbrains-mono": "^6.0.2",

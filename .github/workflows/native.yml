@@ -1,0 +1,64 @@
+# The app drawn by itself, which will replace the one with a web view. Nothing is published from here.
+name: native
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, nativa]
+    paths: ['crates/**', 'Cargo.*', '.github/workflows/native.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: linux-x64, os: ubuntu-22.04, target: x86_64-unknown-linux-gnu }
+          - { name: linux-arm64, os: ubuntu-22.04-arm, target: aarch64-unknown-linux-gnu }
+          - { name: macos-arm64, os: macos-latest, target: aarch64-apple-darwin }
+          - { name: macos-x64, os: macos-latest, target: x86_64-apple-darwin, cross: true }
+          - { name: windows-x64, os: windows-latest, target: x86_64-pc-windows-msvc }
+          - { name: windows-arm64, os: windows-11-arm, target: aarch64-pc-windows-msvc }
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      OUT: target/${{ matrix.target }}/release
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm, cache-dependency-path: ui/package-lock.json }
+      - run: rustup toolchain install stable --profile minimal -c clippy && rustup default stable && rustup target add ${{ matrix.target }}
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libxkbcommon-x11-dev libwayland-dev libfontconfig-dev libx11-xcb-dev libvulkan1 mesa-vulkan-drivers xvfb fonts-dejavu-core
+      # The server is inside, and the web interface is inside the server.
+      - run: npm ci && npm run build
+        working-directory: ui
+      - if: ${{ !matrix.cross }}
+        run: cargo clippy --release --target ${{ matrix.target }} -p aide-client -p ai-ide-native --all-targets -- -D warnings
+      - if: ${{ !matrix.cross }}
+        run: cargo test --release --target ${{ matrix.target }} -p aide-client -p ai-ide-native --no-fail-fast
+      - run: cargo build --release --target ${{ matrix.target }} -p ai-ide-native --features driver
+      - name: Open a file in the window
+        if: ${{ !matrix.cross }}
+        timeout-minutes: 4
+        run: |
+          app=$PWD/$OUT/ai-ide-native
+          run=(python3); [ "$RUNNER_OS" = Linux ] && run=(xvfb-run -s '-screen 0 1360x900x24' python3)
+          [ "$RUNNER_OS" = Windows ] && run=(python)
+          "${run[@]}" crates/native/window-test.py "$app" "$RUNNER_TEMP/window.png"
+      - if: always() && !matrix.cross
+        uses: actions/upload-artifact@v4
+        with: { name: window-${{ matrix.name }}, path: '${{ runner.temp }}/window.png', if-no-files-found: ignore }
+      # As it would be published: without what lets a test drive it.
+      - run: cargo build --release --target ${{ matrix.target }} -p ai-ide-native
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ai-ide-native-${{ matrix.name }}
+          if-no-files-found: error
+          path: |
+            ${{ env.OUT }}/ai-ide-native
+            ${{ env.OUT }}/ai-ide-native.exe

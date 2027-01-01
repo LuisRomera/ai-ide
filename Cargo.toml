@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/core", "crates/server", "crates/desktop"]
+members = ["crates/core", "crates/server", "crates/client", "crates/desktop", "crates/native"]
 # The desktop app needs the system webview, so a plain `cargo build` skips it.
 default-members = ["crates/core", "crates/server"]
 

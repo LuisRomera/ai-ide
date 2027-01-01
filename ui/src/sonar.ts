@@ -17,6 +17,20 @@ const LANGUAGES = new Set(['python', 'javascript', 'typescript', 'java', 'php', 
 /** What it has found, by file, also in those that are not open. */
 export const findings = new Map<string, monaco.editor.IMarkerData[]>();
 const raw = new Map<string, Json[]>();
+/** From this impact on, of those of Sonar from 0 (information) to 4 (blocker), a finding is serious. */
+const HIGH = 3;
+const key = (m: monaco.IRange & { message: string }) => `${m.startLineNumber}:${m.startColumn} ${m.message}`;
+const serious = new Map<string, Set<string>>();
+export const isSerious = (uri: string, m: monaco.editor.IMarkerData) => m.source === 'SonarLint' && !!serious.get(uri)?.has(key(m));
+/** The editor has one colour for all the warnings; over those that are serious goes another. */
+const painted = new WeakMap<Model, string[]>();
+function paint(model: Model, markers: monaco.editor.IMarkerData[]) {
+  const uri = model.uri.toString();
+  painted.set(model, model.deltaDecorations(painted.get(model) ?? [], markers.filter((m) => isSerious(uri, m)).map((range) => ({ range, options: {
+    className: 'serious-warning', zIndex: 25, showIfCollapsed: true, stickiness: monaco.editor.TrackedRangeStickiness.NeverGrowsWhenTypingAtEdges,
+    overviewRuler: { color: { id: 'ide.seriousWarning' }, position: monaco.editor.OverviewRulerLane.Right },
+  } }))));
+}
 
 let info: Promise<LspServer> | null = null;
 let missing: string | null = null;
@@ -111,7 +125,8 @@ class Engine {
       raw.set(uri, p.diagnostics);
       if (markers.length) findings.set(uri, markers); else findings.delete(uri);
       const model = monaco.editor.getModel(monaco.Uri.parse(uri));
-      if (model) monaco.editor.setModelMarkers(model, OWNER, markers);
+      serious.set(uri, new Set(markers.filter((_: unknown, i: number) => p.diagnostics[i].data?.impactSeverity >= HIGH).map(key)));
+      if (model) { monaco.editor.setModelMarkers(model, OWNER, markers); paint(model, markers); }
       onDiagnostics.forEach((f) => f());
       draw();
     } else if (method === '$/progress') {
@@ -149,7 +164,8 @@ class Engine {
     this.opened.forEach((ds) => ds.forEach((d) => d.dispose()));
     this.pending.forEach((p) => p.reject(new Error('SonarLint se ha detenido')));
     this.socket.close();
-    for (const m of monaco.editor.getModels()) monaco.editor.setModelMarkers(m, OWNER, []);
+    for (const m of monaco.editor.getModels()) { monaco.editor.setModelMarkers(m, OWNER, []); paint(m, []); }
+    serious.clear();
     findings.clear();
     raw.clear();
     busy = '';

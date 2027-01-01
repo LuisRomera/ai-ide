@@ -15,6 +15,15 @@ La app de escritorio (`ai-ide-desktop`) arranca el mismo servidor y abre una ven
 está abierta también se puede entrar desde el navegador; la dirección y el permiso para otros
 equipos están en Ajustes. `ai-ide-desktop serve` funciona igual que `ai-ide serve`.
 
+### Cerrar la ventana con algo en marcha
+
+- **En el navegador**, los programas, los terminales y los agentes siguen en el servidor, y vuelven a
+  aparecer al abrir el proyecto. Se detienen al cerrar su pestaña o al parar el servidor. Una depuración
+  termina con la página, y un archivo SQL a medio ejecutar se queda en las sentencias ya enviadas.
+- **En la app de escritorio** el servidor va dentro: al cerrar la última ventana con algo en marcha,
+  pregunta si dejarlo en segundo plano, donde sigue todo, o detenerlo. Para volver, abre la app otra vez.
+  Salir desde el Dock del Mac o apagar el equipo lo detiene sin preguntar.
+
 **Seguridad.** Quien tenga el token puede ejecutar programas como tu usuario, y el tráfico va por
 HTTP sin cifrar. Úsalo en redes de confianza o detrás de una VPN o un proxy con HTTPS. Para cambiar
 el token, borra el archivo `token` de la carpeta de configuración y reinicia.
@@ -30,7 +39,7 @@ pantalla completa.
 
 ## SonarLint
 
-Busca errores, código confuso y fallos de seguridad mientras escribes, en Python, JavaScript, TypeScript, Java, PHP, Go, HTML, CSS, XML, YAML, Docker, Terraform y otros; también C y C++ si hay un `compile_commands.json`. Se instala desde la barra de estado la primera vez (unos 110 MB de descarga; necesita Java 25 o posterior, que el IDE también instala) y después descarga los analizadores que le faltan: con varios lenguajes puede ocupar unos 700 MB en disco. Los avisos salen en el código y en el panel Problemas, y con `Alt+Intro` se arreglan, se lee el porqué de la regla o se desactiva. Desde «SonarLint» en la barra de estado se eligen las reglas y se analizan los archivos con cambios de Git. No envía datos de uso. El motor es el de SonarSource, y sus textos están en inglés.
+Busca errores, código confuso y fallos de seguridad mientras escribes, en Python, JavaScript, TypeScript, Java, PHP, Go, HTML, CSS, XML, YAML, Docker, Terraform y otros; también C y C++ si hay un `compile_commands.json`. Se instala desde la barra de estado la primera vez (unos 110 MB de descarga; necesita Java 25 o posterior, que el IDE también instala) y después descarga los analizadores que le faltan: con varios lenguajes puede ocupar unos 700 MB en disco. Los avisos salen en el código y en el panel Problemas, en amarillo, o en amarillo anaranjado los más graves; el rojo es solo para errores. Con `Alt+Intro` se arreglan, se lee el porqué de la regla o se desactiva. Desde «SonarLint» en la barra de estado se eligen las reglas y se analizan los archivos con cambios de Git. No envía datos de uso. El motor es el de SonarSource, y sus textos están en inglés.
 
 ## Git en el editor
 

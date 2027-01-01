@@ -37,6 +37,16 @@ const parts = (c: string) => [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16
 export const mix = (a: string, b: string, much: number) => { const [x, y] = [parts(a), parts(b)]; return `#${x.map((v, i) => Math.round(v + (y[i] - v) * much).toString(16).padStart(2, '0')).join('')}`; };
 const light = (c: string) => { const [r, g, b] = parts(c).map((v) => { const x = v / 255; return x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4; }); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
 /** How well one is read over the other: 1 is not at all, 21 is black on white. */
+/** The colours of the warnings in the code: always yellow, and orange for the serious ones, so that only errors are red. */
+export function alarms(t: { dark: boolean; colors: Record<string, string> }): { mild: string; serious: string } {
+  const own = t.colors.warning;
+  const [r, g, b] = parts(own);
+  const [max, min] = [Math.max(r, g, b), Math.min(r, g, b)];
+  // The angle of a yellow goes from 40 to 66; lower is orange, and then red.
+  const hue = max === r && g >= b && max > min ? (60 * (g - b)) / (max - min) : 0;
+  const yellow = hue >= 40 && hue <= 66 && (max - min) / max > 0.25;
+  return t.dark ? { mild: yellow ? own : '#f2c94c', serious: '#ffa01f' } : { mild: '#d1a000', serious: '#e07400' };
+}
 export const contrast = (a: string, b: string) => { const [x, y] = [light(a), light(b)].sort((m, n) => n - m); return (x + 0.05) / (y + 0.05); };
 export const isColor = (c: unknown): c is string => typeof c === 'string' && /^#[0-9a-f]{6}$/i.test(c);
 
@@ -142,7 +152,7 @@ export function paint(t: Theme, page: Document = document) {
   const root = page.documentElement;
   root.dataset.theme = t.dark ? 'dark' : 'light';
   root.style.colorScheme = root.dataset.theme;
-  for (const [k, c] of Object.entries(t.colors)) root.style.setProperty(`--${k}`, c);
+  for (const [k, c] of Object.entries({ ...t.colors, ...alarms(t) })) root.style.setProperty(`--${k}`, c);
 }
 /** What is saved, with the old name of a theme changed to the one it has now. */
 export const savedPrefs = () => JSON.parse((localStorage.getItem('ai-ide.prefs') ?? '{}').replaceAll('"satanic"', '"embers"'));

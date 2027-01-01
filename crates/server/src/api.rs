@@ -1,4 +1,4 @@
-use crate::{browser, Shared};
+use crate::{browser, desktop::Doing, Shared};
 use aide_core::{autoimport, config::Settings, db, debug, files, git, history, imports, libraries, lsp, project, python, run, run_types, search, term, tools, Error};
 use axum::{
     extract::{DefaultBodyLimit, Path, Query, State},
@@ -609,7 +609,10 @@ async fn database(State(app): State<Shared>, Json(a): Json<DbAction>) -> Reply {
             DbAction::Disconnect { id } => d.disconnect(&id)?,
             DbAction::Console { id } => json!(d.console(&id)?),
             DbAction::SaveConsole { id, text } => json!(d.save_console(&id, &text)?),
-            DbAction::Ask { request } => d.ask(request)?,
+            DbAction::Ask { request } => {
+                let _doing = request["op"].as_str().is_some_and(|o| ["query", "script"].contains(&o)).then(|| Doing::one(&app.desktop.queries));
+                d.ask(request)?
+            }
         })
     })
     .await

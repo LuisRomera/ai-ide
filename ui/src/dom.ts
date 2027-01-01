@@ -214,7 +214,7 @@ export function menuUnder(anchor: HTMLElement, items: (MenuItem | null)[]) {
 }
 
 /** A modal dialog. `submit` may throw to keep it open and show why. */
-export function dialog(opts: { title: string; body: Child[]; ok?: string; cancel?: string; danger?: boolean; /** Returning false keeps the dialog open. */ submit?: () => unknown; wide?: boolean; size?: string }): Promise<boolean> {
+export function dialog(opts: { title: string; body: Child[]; ok?: string; cancel?: string; danger?: boolean; /** Another way to go on, which also closes the dialog. */ other?: { label: string; run: () => void }; /** Returning false keeps the dialog open. */ submit?: () => unknown; wide?: boolean; size?: string }): Promise<boolean> {
   return new Promise((resolve) => {
     const error = h('p', { class: 'error', role: 'alert' });
     const ok = h('button', { class: opts.danger ? 'primary danger' : 'primary', type: 'submit' }, opts.ok ?? 'Aceptar');
@@ -236,7 +236,8 @@ export function dialog(opts: { title: string; body: Child[]; ok?: string; cancel
       },
     }, h('h2', {}, opts.title), ...opts.body, error,
       h('div', { class: 'buttons' },
-        opts.cancel === '' ? null : h('button', { type: 'button', onclick: () => el.close() }, opts.cancel ?? 'Cancelar'), ok));
+        opts.cancel === '' ? null : h('button', { type: 'button', onclick: () => el.close() }, opts.cancel ?? 'Cancelar'),
+        opts.other ? h('button', { type: 'button', onclick: () => { opts.other!.run(); el.close(); } }, opts.other.label) : null, ok));
     const el = h('dialog', { class: opts.size ?? (opts.wide ? 'wide' : ''), onclose: () => { el.remove(); const notices = el.querySelector('.toasts'); if (notices) front().append(notices); resolve(result); } }, form);
     // Global shortcuts must not act behind a dialog.
     el.addEventListener('keydown', (e) => e.stopPropagation());

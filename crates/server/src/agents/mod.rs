@@ -101,6 +101,9 @@ impl Live {
             let _ = self.news.send(json!({ "news": news }).to_string().into());
         }
     }
+    fn is_busy(&self) -> bool {
+        ["working", "waiting", "starting"].contains(&self.lock().meta.state.as_str())
+    }
     pub fn state(&self, state: &str) {
         self.with(|c| c.meta.state = state.into());
     }
@@ -144,9 +147,14 @@ impl Hub {
 
     /// Ends what nobody is using: it can be opened again where it was.
     async fn tidy(&self) {
-        let old: Vec<Arc<Live>> = self.all().into_iter().filter(|l| l.news.receiver_count() == 0 && l.touched.lock().is_ok_and(|t| t.elapsed() > IDLE) && !["working", "waiting", "starting"].contains(&l.lock().meta.state.as_str())).collect();
+        let old: Vec<Arc<Live>> = self.all().into_iter().filter(|l| l.news.receiver_count() == 0 && l.touched.lock().is_ok_and(|t| t.elapsed() > IDLE) && !l.is_busy()).collect();
         for l in old { self.close(&l).await; }
         self.links.lock().await.retain(|_, l| !l.is_idle(IDLE));
+    }
+
+    /// The conversations in which something is being done, or that wait for an answer to go on.
+    pub fn running(&self) -> Vec<String> {
+        self.all().iter().filter(|l| l.is_busy()).map(|l| l.lock().meta.title.clone()).collect()
     }
 
     fn all(&self) -> Vec<Arc<Live>> {

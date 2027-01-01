@@ -40,7 +40,8 @@ import { adopt, focusTerminal, isRunning, openTerminal, restoreTerminals, runCom
 import * as tree from './tree';
 import { hierarchy, showUsages, usagesHooks, usagesPanel } from './usages';
 import { chooseProject, goTo, welcome } from './welcome';
-import { desktop, fileWindow, isFull, offerInner, shell, solo, soloLine, toggleFull } from './windows';
+import { answerClosing } from './closing';
+import { fileWindow, innerOf, isFull, nativeFull, offerInner, shell, solo, soloLine, toggleFull } from './windows';
 
 const app = document.getElementById('app')!;
 document.body.classList.add('monaco-component'); // what the editor shows outside itself takes its colours from here
@@ -163,7 +164,7 @@ register('Ver',
   { id: 'hide-panels', name: 'Ocultar o mostrar todos los paneles', key: 'Ctrl+Shift+F12', run: hidePanels },
   { id: 'panel-buttons', name: 'Botones ocultos', run: hiddenButtons },
   { id: 'button-bars', name: 'Barras de botones', run: toggleBars, checked: () => prefs.bars },
-  { id: 'fullscreen', name: 'Pantalla completa', key: 'F11', run: toggleFull, native: () => !desktop(), checked: isFull },
+  { id: 'fullscreen', name: 'Pantalla completa', key: 'F11', run: toggleFull, native: nativeFull, checked: isFull },
   ...([['code', 'solo el código'], ['both', 'código y vista previa'], ['preview', 'solo la vista previa']] as const).map(([m, name]) => (
     { id: `md-${m}`, name: `Markdown: ${name}`, run: () => tabs.setMode(m), when: () => !!tabs.activeMode(), checked: () => tabs.activeMode() === m })),
   { id: 'theme', name: 'Cambiar entre tema claro y oscuro', run: () => applyPrefs({ theme: theme() === 'dark' ? prefs.themeLight : prefs.themeDark }) },
@@ -541,7 +542,8 @@ async function openProject(root: string) {
 applyPrefs();
 const wanted = decodeURI(location.hash.slice(1));
 window.addEventListener('hashchange', () => location.reload());
-offerInner({ leave });
+offerInner({ leave, doing: () => ({ debugging: dbg.active(), queries: sqlRunning() }) });
+if (solo) answerClosing(() => [{ inner: innerOf(window), front: () => {} }]);
 try {
   if (wanted) await openProject(wanted);
   else app.replaceChildren(welcome(await api.info()));

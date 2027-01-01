@@ -1,6 +1,6 @@
 import * as monaco from 'monaco-editor';
 import { chosen } from './i18n';
-import { choice, chosenTheme, onSystem, paint, savedPrefs, Theme } from './themes';
+import { alarms, choice, chosenTheme, onSystem, paint, savedPrefs, Theme } from './themes';
 
 export interface Prefs {
   /** The name of a theme, or `system`: the one for the night or the one for the day, as the system says. */
@@ -87,6 +87,7 @@ function dress(t: Theme) {
   if (sign === dressed) return;
   dressed = sign;
   const c = t.colors;
+  const { mild, serious } = alarms(t);
   const rule = (token: string, kind: string) => ({ token, foreground: c[`code-${kind}`].slice(1), fontStyle: t.styles[kind] ?? '' });
   monaco.editor.defineTheme('ide', {
     base: t.dark ? 'vs-dark' : 'vs',
@@ -108,7 +109,7 @@ function dress(t: Theme) {
       'list.hoverBackground': c.hover, 'list.activeSelectionBackground': c.selected, 'list.activeSelectionForeground': c.text, 'list.focusBackground': c.selected, 'list.focusForeground': c.text, 'list.highlightForeground': c['git-modified'],
       'input.background': c.input, 'input.foreground': c.text, 'input.border': c['input-border'], 'input.placeholderForeground': c.muted, 'quickInput.background': c.menu, 'quickInput.foreground': c.text, 'foreground': c.text, 'descriptionForeground': c.muted,
       'focusBorder': c.accent, 'textLink.foreground': c['git-modified'], 'textLink.activeForeground': c['git-modified'], 'icon.foreground': c.text, 'menu.background': c.menu, 'menu.foreground': c.text, 'button.background': c.accent, 'button.foreground': c['accent-text'],
-      'editorError.foreground': c.error, 'editorWarning.foreground': c.warning, 'editorInfo.foreground': c['git-modified'], 'editorBracketMatch.background': c['edit-selection'], 'editorBracketMatch.border': c['edit-number'], 'editorLink.activeForeground': c['git-modified'],
+      'editorError.foreground': c.error, 'editorWarning.foreground': mild, 'editorOverviewRuler.warningForeground': mild, 'editorOverviewRuler.errorForeground': c.error, 'ide.seriousWarning': serious, 'editorInfo.foreground': c['git-modified'], 'editorBracketMatch.background': c['edit-selection'], 'editorBracketMatch.border': c['edit-number'], 'editorLink.activeForeground': c['git-modified'],
       'editorBracketHighlight.foreground1': c['code-number'], 'editorBracketHighlight.foreground2': c['code-type'], 'editorBracketHighlight.foreground3': c['code-function'], 'editorBracketHighlight.unexpectedBracket.foreground': c.error,
       'diffEditor.insertedTextBackground': `${c['edit-added']}99`, 'diffEditor.removedTextBackground': `${c['edit-removed']}99`, 'diffEditor.insertedLineBackground': `${c['edit-added']}80`, 'diffEditor.removedLineBackground': `${c['edit-removed']}80`, 'diffEditor.border': c.border,
       'scrollbarSlider.background': `${c.muted}40`, 'scrollbarSlider.hoverBackground': `${c.muted}66`, 'scrollbarSlider.activeBackground': `${c.muted}88`, 'editorStickyScroll.background': c['edit-bg'], 'editorStickyScrollHover.background': c['edit-line'], 'editorOverviewRuler.border': '#00000000', 'minimap.background': c['edit-bg'], 'editorGhostText.foreground': c['edit-number'],

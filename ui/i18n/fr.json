@@ -2931,5 +2931,16 @@
  "consulta": "requête",
  "consultas": "requêtes",
  "error": "erreur",
- "errores": "erreurs"
+ "errores": "erreurs",
+ "El navegador no ha dejado poner la pantalla completa. Prueba con Ctrl+⌘+F.": "Le navigateur n'a pas permis le plein écran. Essayez Ctrl+⌘+F.",
+ "El navegador no ha dejado poner la pantalla completa. Prueba con F11.": "Le navigateur n'a pas permis le plein écran. Essayez F11.",
+ "Programa: {0}": "Programme : {0}",
+ "Agente: {0}": "Agent : {0}",
+ "Una depuración": "Une session de débogage",
+ "Una consulta a una base de datos": "Une requête à une base de données",
+ "Y {0} más": "Et {0} de plus",
+ "Todavía hay algo en marcha": "Il y a encore quelque chose en cours",
+ "Dejar en segundo plano": "Laisser en arrière-plan",
+ "En segundo plano sigue todo. Para volver, abre AI IDE otra vez.": "En arrière-plan, tout continue. Pour revenir, ouvre à nouveau AI IDE.",
+ "Detener y salir": "Tout arrêter et quitter"
 }

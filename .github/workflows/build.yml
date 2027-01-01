@@ -42,6 +42,26 @@ jobs:
       - run: cargo build --release --target ${{ matrix.target }}
       - run: npx --yes @tauri-apps/cli@2 build --target ${{ matrix.target }}
         working-directory: crates/desktop
+      - name: Close the app while it runs something
+        if: ${{ !matrix.cross }}
+        timeout-minutes: 8
+        run: |
+          out=$PWD/target/${{ matrix.target }}/release
+          mkdir -p "$RUNNER_TEMP/close" && cd "$RUNNER_TEMP/close"
+          test=$GITHUB_WORKSPACE/crates/desktop/close-test.sh
+          case "$RUNNER_OS" in
+            Linux)
+              sudo apt-get install -y xvfb openbox wmctrl xdotool imagemagick dbus-x11 > /dev/null
+              xvfb-run -s '-screen 0 1400x900x24' dbus-run-session bash -c 'openbox & sleep 1; "$0" "$1"' "$test" "$out/ai-ide-desktop" ;;
+            macOS) "$test" "$out/bundle/macos/AI IDE.app" ;;
+            Windows) bash "$(cygpath "$test")" "$(cygpath "$out")/ai-ide-desktop.exe" ;;
+          esac
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: closing-${{ matrix.name }}
+          if-no-files-found: ignore
+          path: ${{ runner.temp }}/close/*.*
       - uses: actions/upload-artifact@v4
         with:
           name: ai-ide-${{ matrix.name }}

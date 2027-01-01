@@ -1,4 +1,4 @@
-use crate::Shared;
+use crate::{desktop::Doing, Shared};
 use aide_core::{debug, dependencies, lsp, relative, resolve, term::Session, tools};
 use axum::{
     extract::{ws::{Message, Utf8Bytes, WebSocket}, Path, Query, State, WebSocketUpgrade},
@@ -211,8 +211,9 @@ pub struct DapQuery {
 
 /// Bridges a debug adapter. When it listens on a port, a first message says which, so
 /// that the client can open more connections to it.
-pub async fn debugger(Query(q): Query<DapQuery>, ws: WebSocketUpgrade) -> Response {
+pub async fn debugger(State(app): State<Shared>, Query(q): Query<DapQuery>, ws: WebSocketUpgrade) -> Response {
     large(ws).on_upgrade(move |mut socket| async move {
+        let _doing = Doing::one(&app.desktop.debuggers);
         let start = async {
             let Some(kind) = &q.adapter else {
                 let port = q.port.ok_or_else(|| anyhow::anyhow!("Falta el depurador"))?;

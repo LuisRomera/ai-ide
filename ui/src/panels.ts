@@ -7,7 +7,7 @@ import { choose, fetchAll, git, gitHooks, newBranch, pull, push, resolveWith, sh
 import { writeBar } from './message';
 import { diagnostics, onDiagnostics } from './lsp';
 import { rollback, STATUS } from './rollback';
-import { findings, sonarMenu } from './sonar';
+import { isSerious, findings, sonarMenu } from './sonar';
 import { openDiff, openFile, openUri } from './tabs';
 import { setGit } from './tree';
 
@@ -257,7 +257,7 @@ const drawProblems = debounce(150, () => {
     }
   }
   const files = [...byUri]
-    .map(([uri, list]) => ({ uri, path: pathOf(uri), list: list.filter((m) => m.severity >= 4).sort((a, b) => b.severity - a.severity || a.startLineNumber - b.startLineNumber) }))
+    .map(([uri, list]) => ({ uri, path: pathOf(uri), list: list.filter((m) => m.severity >= 4).sort((a, b) => b.severity - a.severity || Number(isSerious(uri, b)) - Number(isSerious(uri, a)) || a.startLineNumber - b.startLineNumber) }))
     .filter((f) => f.list.length && f.path !== null)
     .sort((a, b) => a.path!.localeCompare(b.path!));
   const total = files.reduce((n, f) => n + f.list.length, 0);
@@ -266,7 +266,7 @@ const drawProblems = debounce(150, () => {
   if (!total) return problemsPanel.replaceChildren(h('p', { class: 'hint' }, 'No se han detectado problemas.'));
   problemsPanel.replaceChildren(...files.slice(0, 200).map((f) => h('details', { open: true },
     h('summary', {}, fileIcon(f.path!), h('span', { class: 'name' }, basename(f.path!)), h('span', { class: 'dir' }, dirname(f.path!)), h('span', { class: 'count' }, String(f.list.length))),
-    ...f.list.slice(0, 200).map((m) => h('button', { class: `hit severity-${m.severity}`, onclick: () => attempt(() => openUri(f.uri, m)), oncontextmenu: (e: MouseEvent) => { if (m.source === 'SonarLint') { e.preventDefault(); menu(e.clientX, e.clientY, sonarMenu(String(m.code))); } } },
+    ...f.list.slice(0, 200).map((m) => h('button', { class: `hit severity-${m.severity}${isSerious(f.uri, m) ? ' serious' : ''}`, onclick: () => attempt(() => openUri(f.uri, m)), oncontextmenu: (e: MouseEvent) => { if (m.source === 'SonarLint') { e.preventDefault(); menu(e.clientX, e.clientY, sonarMenu(String(m.code))); } } },
       h('span', { class: 'line' }, String(m.startLineNumber)), h('span', { class: 'text' }, m.message.split('\n')[0]), m.source === 'SonarLint' ? h('span', { class: 'rule-code' }, `SonarLint ${m.code}`) : null)))));
 });
 onDiagnostics.push(drawProblems);

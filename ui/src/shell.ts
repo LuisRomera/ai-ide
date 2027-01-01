@@ -1,6 +1,7 @@
 import './style.css';
 import { basename, dirname } from './api';
 import { attempt, h, icon, iconButton, menu } from './dom';
+import { answerClosing } from './closing';
 import { innerOf, offerShell, projectWindow } from './windows';
 
 /** The projects open in this window. Each one keeps running in its frame while another is shown. */
@@ -119,6 +120,7 @@ offerShell({
   ready: (from, root) => { const t = tabOf(from); if (t) { t.root = root; draw(); if (t === current) from.focus(); } },
   step: (by) => { if (current) activate(tabs[(tabs.indexOf(current) + by + tabs.length) % tabs.length]); },
 });
+answerClosing(() => tabs.map((t) => ({ inner: innerOf(t.frame?.contentWindow ?? null), front: () => activate(t) })), () => current?.frame?.contentWindow?.focus());
 window.addEventListener('hashchange', () => { const root = decodeURI(location.hash.slice(1)); if (root) open(root); });
 // The keyboard is for the project, also after using the menu of a tab.
 document.addEventListener('menu-closed', () => setTimeout(() => current?.frame?.contentWindow?.focus()));

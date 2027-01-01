@@ -121,7 +121,7 @@ summary .count { margin-left: auto; color: var(--muted); font-size: 12px }
 .hit .line { color: var(--muted); min-width: 30px; text-align: right; flex: none }
 .hit .text { overflow: hidden; text-overflow: ellipsis; white-space: pre }
 .severity-8 .text { color: var(--error) }
-.severity-4 .text { color: var(--warning) }
+.severity-4 .text { color: var(--mild) } .severity-4.serious .text { color: var(--serious) }
 mark { background: var(--mark); color: inherit; border-radius: 2px }
 
 .editor-area { flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--bg) }
@@ -587,3 +587,5 @@ dialog.k8s-review { width: min(1200px, 96vw) } .k8s-diff { height: 60vh; border:
 .db-url { overflow-wrap: anywhere; font-size: 12px } .db-losses { color: var(--warn, var(--error)) } .db-losses ul { margin: 4px 0; padding-left: 20px; font-size: 12px; overflow-wrap: anywhere }
 .result-progress { align-self: center; padding: 0 8px; white-space: nowrap }
 button.out { display: block; width: 100%; padding: 0; border: 0; background: none; text-align: left; font: inherit; white-space: inherit; color: inherit } button.out.stderr { color: var(--error) } button.out:hover { background: var(--hover) }
+.monaco-editor .serious-warning { background: var(--serious); -webkit-mask: var(--wave) repeat-x bottom left; mask: var(--wave) repeat-x bottom left; --wave: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 6 3' height='3' width='6'%3E%3Cpath d='M5.5 0 2.5 3H1.1L4.1 0zM4 0l2 2V.6L5.4 0zM0 2l1 1h1.4L0 .6z'/%3E%3C/svg%3E") }
+.still-running { margin: 4px 0; padding-left: 20px; max-height: 40vh; overflow: auto; overflow-wrap: anywhere }

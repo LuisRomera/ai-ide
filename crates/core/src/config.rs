@@ -23,6 +23,13 @@ pub struct Config {
     lock: Mutex<()>,
 }
 
+/// Something that nobody can guess.
+pub fn secret() -> Result<String> {
+    let mut raw = [0u8; 24];
+    getrandom::fill(&mut raw).map_err(|e| Error::Invalid(format!("Sin fuente de aleatoriedad: {e}")))?;
+    Ok(raw.iter().map(|b| format!("{b:02x}")).collect())
+}
+
 impl Config {
     pub fn load() -> Result<Self> {
         let base = dirs::config_dir()
@@ -47,15 +54,18 @@ impl Config {
                 return Ok(t.trim().to_owned());
             }
         }
-        let mut raw = [0u8; 24];
-        getrandom::fill(&mut raw).map_err(|e| Error::Invalid(format!("Sin fuente de aleatoriedad: {e}")))?;
-        let token: String = raw.iter().map(|b| format!("{b:02x}")).collect();
+        let token = secret()?;
+        self.write_private("token", &token)?;
+        Ok(token)
+    }
+
+    /// Writes a file that only its owner can read.
+    pub fn write_private(&self, name: &str, text: &str) -> Result<()> {
         let mut opts = fs::OpenOptions::new();
         opts.write(true).create(true).truncate(true);
         #[cfg(unix)]
         std::os::unix::fs::OpenOptionsExt::mode(&mut opts, 0o600);
-        std::io::Write::write_all(&mut opts.open(&path)?, token.as_bytes())?;
-        Ok(token)
+        Ok(std::io::Write::write_all(&mut opts.open(self.dir.join(name))?, text.as_bytes())?)
     }
 
     pub fn settings(&self) -> Settings {

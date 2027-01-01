@@ -8,11 +8,13 @@ mod auth;
 mod browser;
 mod cli;
 mod cloud;
+mod desktop;
 mod docker;
 mod k8s;
 mod sockets;
 
 pub use cli::{Cli, Command, ServeArgs};
+pub use desktop::wake;
 
 use aide_core::{config::{Config, Settings}, db::Databases, term::Terminals};
 use anyhow::Context;
@@ -34,6 +36,7 @@ pub struct App {
     pub databases: Databases,
     pub browser: browser::Slot,
     pub agents: Arc<agents::Hub>,
+    pub desktop: desktop::Desktop,
     pub token: String,
     pub addr: SocketAddr,
 }
@@ -71,6 +74,7 @@ pub async fn bind(
         config,
         terminals: Terminals::default(),
         browser: Default::default(),
+        desktop: Default::default(),
         addr: listener.local_addr()?,
     });
     let router = router(app.clone());
@@ -101,6 +105,7 @@ fn lan_ip() -> IpAddr {
 fn router(app: Shared) -> Router {
     Router::new()
         .merge(api::routes())
+        .route("/api/desktop", post(desktop::hear))
         .route("/ws/term/{id}", any(sockets::terminal))
         .route("/ws/lsp", any(sockets::language_server))
         .route("/ws/dap", any(sockets::debugger))
@@ -118,6 +123,7 @@ fn router(app: Shared) -> Router {
         .fallback(get(asset))
         .layer(middleware::from_fn_with_state(app.clone(), auth::require))
         .route("/login", post(auth::login))
+        .route("/show/{key}", post(desktop::show))
         .layer(tower_http::compression::CompressionLayer::new())
         .layer(middleware::map_response(security_headers))
         .with_state(app)

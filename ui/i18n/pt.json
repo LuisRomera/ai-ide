@@ -2931,5 +2931,16 @@
  "consulta": "consulta",
  "consultas": "consultas",
  "error": "erro",
- "errores": "erros"
+ "errores": "erros",
+ "El navegador no ha dejado poner la pantalla completa. Prueba con Ctrl+⌘+F.": "O navegador não permitiu a tela cheia. Tente Ctrl+⌘+F.",
+ "El navegador no ha dejado poner la pantalla completa. Prueba con F11.": "O navegador não permitiu a tela cheia. Tente F11.",
+ "Programa: {0}": "Programa: {0}",
+ "Agente: {0}": "Agente: {0}",
+ "Una depuración": "Uma depuração",
+ "Una consulta a una base de datos": "Uma consulta a um banco de dados",
+ "Y {0} más": "E mais {0}",
+ "Todavía hay algo en marcha": "Ainda há algo em execução",
+ "Dejar en segundo plano": "Deixar em segundo plano",
+ "En segundo plano sigue todo. Para volver, abre AI IDE otra vez.": "Em segundo plano tudo continua. Para voltar, abra o AI IDE novamente.",
+ "Detener y salir": "Parar e sair"
 }

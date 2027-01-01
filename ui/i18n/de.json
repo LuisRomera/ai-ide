@@ -2931,5 +2931,16 @@
  "consulta": "Abfrage",
  "consultas": "Abfragen",
  "error": "Fehler",
- "errores": "Fehler"
+ "errores": "Fehler",
+ "El navegador no ha dejado poner la pantalla completa. Prueba con Ctrl+⌘+F.": "Der Browser hat den Vollbildmodus nicht erlaubt. Versuche es mit Ctrl+⌘+F.",
+ "El navegador no ha dejado poner la pantalla completa. Prueba con F11.": "Der Browser hat den Vollbildmodus nicht erlaubt. Versuche es mit F11.",
+ "Programa: {0}": "Programm: {0}",
+ "Agente: {0}": "Agent: {0}",
+ "Una depuración": "Eine Debugsitzung",
+ "Una consulta a una base de datos": "Eine Datenbankabfrage",
+ "Y {0} más": "Und {0} weitere",
+ "Todavía hay algo en marcha": "Es läuft noch etwas",
+ "Dejar en segundo plano": "Im Hintergrund lassen",
+ "En segundo plano sigue todo. Para volver, abre AI IDE otra vez.": "Im Hintergrund läuft alles weiter. Um zurückzukehren, öffne AI IDE erneut.",
+ "Detener y salir": "Anhalten und beenden"
 }

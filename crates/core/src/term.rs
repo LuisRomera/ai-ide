@@ -161,6 +161,24 @@ impl Terminals {
         self.sessions.lock().unwrap().values().filter(|s| s.spawn.root == root).map(|s| s.info()).collect()
     }
 
+    /// What would be lost by ending now: programs, and terminals in which something runs.
+    pub fn running(&self) -> Vec<String> {
+        self.sessions.lock().unwrap().values().filter(|s| s.busy()).map(|s| s.spawn.title.clone()).collect()
+    }
+
+    /// Stops everything, and waits for it: whoever calls is about to end.
+    pub fn close_all(&self) {
+        let all: Vec<_> = std::mem::take(&mut *self.sessions.lock().unwrap()).into_values().collect();
+        all.iter().for_each(|s| s.kill());
+        // `kill` forces them after two seconds.
+        for _ in 0..50 {
+            if all.iter().all(|s| s.exited()) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
     /// Stops the session if needed and forgets it.
     pub fn close(&self, id: u64) {
         let session = self.sessions.lock().unwrap().remove(&id);
@@ -218,6 +236,19 @@ impl Session {
 
     pub fn exited(&self) -> bool {
         self.output.lock().unwrap().exit.is_some()
+    }
+
+    fn busy(&self) -> bool {
+        if self.exited() {
+            return false;
+        }
+        // A shell that waits for orders is itself in front; otherwise, it is what it runs.
+        #[cfg(unix)]
+        if self.spawn.command.is_none() && self.spawn.argv.as_ref().is_none_or(|a| a.is_empty()) {
+            let front = self.master.lock().unwrap().process_group_leader();
+            return front.is_some_and(|f| Some(f) != self.pid.and_then(|p| i32::try_from(p).ok()));
+        }
+        true
     }
 
     /// Asks the whole process group to stop, and forces it two seconds later.
@@ -342,6 +373,39 @@ mod tests {
         let s = spawn(&t, "read x; echo \"<$x>\"");
         s.write(b"abc\r").unwrap();
         assert!(finish(&s).await.0.contains("<abc>"));
+    }
+
+    #[tokio::test]
+    async fn knows_what_is_running_and_stops_it_all() {
+        let t = Terminals::default();
+        let done = spawn(&t, "true");
+        finish(&done).await;
+        assert!(t.running().is_empty());
+
+        let program = t.spawn(Spawn { title: "program".into(), ..shell(Some("trap '' HUP TERM; sleep 300 & wait; sleep 300")) }).unwrap();
+        let idle = t.spawn(Spawn { title: "shell".into(), ..shell(None) }).unwrap();
+        let settle = async |want: &[&str]| {
+            for _ in 0..100 {
+                if t.running() == want {
+                    return;
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            panic!("running: {:?}, and not {want:?}", t.running());
+        };
+        settle(&["program"]).await;
+        idle.write(b"sleep 300\n").unwrap();
+        settle(&["program", "shell"]).await;
+        idle.write(&[3]).unwrap(); // Ctrl+C
+        settle(&["program"]).await;
+
+        t.close_all();
+        assert!(program.exited() && idle.exited());
+        assert!(t.running().is_empty());
+    }
+
+    fn shell(command: Option<&str>) -> Spawn {
+        Spawn { root: std::env::temp_dir(), command: command.map(Into::into), argv: None, env: BTreeMap::new(), cwd: String::new(), title: String::new(), cols: 80, rows: 24 }
     }
 
     #[tokio::test]

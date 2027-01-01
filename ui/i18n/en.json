@@ -2931,5 +2931,16 @@
  "consulta": "statement",
  "consultas": "statements",
  "error": "error",
- "errores": "errors"
+ "errores": "errors",
+ "El navegador no ha dejado poner la pantalla completa. Prueba con Ctrl+⌘+F.": "The browser did not allow full screen. Try Ctrl+⌘+F.",
+ "El navegador no ha dejado poner la pantalla completa. Prueba con F11.": "The browser did not allow full screen. Try F11.",
+ "Programa: {0}": "Program: {0}",
+ "Agente: {0}": "Agent: {0}",
+ "Una depuración": "A debugging session",
+ "Una consulta a una base de datos": "A database query",
+ "Y {0} más": "And {0} more",
+ "Todavía hay algo en marcha": "Something is still running",
+ "Dejar en segundo plano": "Keep in the background",
+ "En segundo plano sigue todo. Para volver, abre AI IDE otra vez.": "In the background everything goes on. To come back, open AI IDE again.",
+ "Detener y salir": "Stop and quit"
 }

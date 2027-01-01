@@ -33,16 +33,30 @@ fn times(dir: &Path) -> Vec<u64> {
 /// Keeps the text a save is about to replace, at most once every few minutes.
 /// Never fails: losing history must not stop the user from saving.
 pub fn record(root: &Path, rel: &str, before: &[u8]) {
-    if cfg!(test) || before.is_empty() || before.len() > MAX_SIZE {
+    if cfg!(test) || times(&folder(root, rel)).first().is_some_and(|t| now().saturating_sub(*t) < EVERY_MS) {
         return;
     }
-    let dir = folder(root, rel);
-    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis() as u64;
+    keep(root, rel, before);
+}
+
+fn now() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis() as u64
+}
+
+/// Keeps this text, however recent the last version is. False if it could not, or if it is not text.
+pub fn keep(root: &Path, rel: &str, before: &[u8]) -> bool {
+    if before.is_empty() {
+        return true;
+    }
+    if before.len() > MAX_SIZE || std::str::from_utf8(before).is_err() {
+        return false;
+    }
+    if cfg!(test) {
+        return true;
+    }
+    let (dir, now) = (folder(root, rel), now());
     let old = times(&dir);
-    if old.first().is_some_and(|t| now.saturating_sub(*t) < EVERY_MS) {
-        return;
-    }
-    let _ = (|| -> std::io::Result<()> {
+    (|| -> std::io::Result<()> {
         fs::create_dir_all(&dir)?;
         let mut gz = flate2::write::GzEncoder::new(fs::File::create(dir.join(format!("{now}.gz")))?, flate2::Compression::fast());
         gz.write_all(before)?;
@@ -51,7 +65,8 @@ pub fn record(root: &Path, rel: &str, before: &[u8]) {
             fs::remove_file(dir.join(format!("{t}.gz")))?;
         }
         Ok(())
-    })();
+    })()
+    .is_ok()
 }
 
 pub fn list(root: &Path, rel: &str) -> Result<Vec<Version>> {

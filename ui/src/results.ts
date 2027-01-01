@@ -22,8 +22,9 @@ const bodies = h('div', { class: 'result-bodies' });
 const hint = h('p', { class: 'hint' }, 'Haz doble clic en una tabla del panel Bases de datos, o ejecuta una consulta en una consola SQL.');
 const stop = iconButton('stop', 'Detener la consulta', () => attempt(() => stopping()));
 const save = iconButton('save', 'Descargar estos resultados como CSV', () => { if (current?.data) download(current.title, current.data); });
+const progress = h('span', { class: 'muted result-progress', role: 'status' });
 export const resultsPanel = h('div', { class: 'terminals results-panel' },
-  h('div', { class: 'tab-bar' }, strip, stop, save, iconButton('close', 'Cerrar todos los resultados', () => { tabs.splice(0).forEach(remove); choose(null); })), bodies);
+  h('div', { class: 'tab-bar' }, strip, progress, stop, save, iconButton('close', 'Cerrar todos los resultados', () => { tabs.splice(0).forEach(remove); choose(null); })), bodies);
 bodies.append(hint);
 stop.disabled = save.disabled = true;
 
@@ -35,7 +36,10 @@ export function setRunning(running: (() => unknown) | null) {
   stop.disabled = !running;
   stopping = running ?? (() => {});
   resultsPanel.classList.toggle('busy', !!running);
+  showProgress('');
 }
+/** How far a long script has got. */
+export function showProgress(text: string) { progress.textContent = text; }
 
 function remove(t: Tab) { t.el.remove(); t.body.remove(); }
 function choose(t: Tab | null) {
@@ -89,8 +93,8 @@ export function showTable(source: string, title: string, data: Rows, ms: number,
 }
 
 /** What the statements without rows did, and errors. */
-export function showLog(source: string, lines: { text: string; error?: boolean }[]) {
-  choose(add(source, lines.some((l) => l.error) ? 'Error' : 'Salida', h('div', { class: 'output' }, ...lines.map((l) => h('div', { class: `out${l.error ? ' stderr' : ''}` }, l.text)))));
+export function showLog(source: string, lines: { text: string; error?: boolean; /** Goes to what the line is about. */ go?: () => unknown }[]) {
+  choose(add(source, lines.some((l) => l.error) ? 'Error' : 'Salida', h('div', { class: 'output' }, ...lines.map((l) => l.go ? h('button', { class: `out${l.error ? ' stderr' : ''}`, title: 'Ir a esta consulta', onclick: () => attempt(l.go!) }, l.text) : h('div', { class: `out${l.error ? ' stderr' : ''}` }, l.text)))));
 }
 
 /** Shows something made elsewhere. */

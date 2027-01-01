@@ -1,7 +1,11 @@
-import { api, basename, dirname, RunConfig, RunField, RunType } from './api';
-import { debounce, dialog, h, iconButton } from './dom';
+import { agents } from './agents/api';
+import { chosenAi, listing, whichAi } from './ai';
+import { api, basename, dirname, Proposal, RunConfig, RunField, RunType } from './api';
+import { attempt, debounce, dialog, h, icon, iconButton, menuUnder, toast } from './dom';
 import { envEditor } from './envvars';
 import { $s } from './i18n';
+import { useEnv } from './python';
+import { runAndWait } from './terminal';
 
 let catalogue: Map<string, RunType> | null = null;
 export async function runTypes() {
@@ -16,11 +20,11 @@ export const badge = (t?: RunType) => {
   return h('span', { class: 'badge', style: `color:${color}`, 'aria-hidden': 'true' }, text);
 };
 
-interface Item { c: RunConfig; /** The name the IDE gave it, until the user writes another. */ auto: string }
+interface Item { c: RunConfig; /** The name the IDE gave it, until the user writes another. */ auto: string; /** Proposed now by the AI. */ ai?: boolean }
 const plain = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 
-/** The dialog to create and change configurations. Gives the saved ones, or null. */
-export async function editRuns(configs: RunConfig[], chosen: string): Promise<RunConfig[] | null> {
+/** The dialog to create and change configurations; with `ask`, the AI begins to propose them. Gives the saved ones, or null. */
+export async function editRuns(configs: RunConfig[], chosen: string, ask = false): Promise<RunConfig[] | null> {
   const [{ types, detected }, files] = await Promise.all([runTypes(), api.files().catch(() => [] as string[])]);
   const folders = [...new Set(files.flatMap((f) => { const all: string[] = []; for (let d = dirname(f); d; d = dirname(d)) all.push(d); return all; }))].sort();
   const items: Item[] = configs.filter((c) => c.kind === 'custom').map((c) => ({ c: structuredClone(c), auto: '' }));
@@ -50,7 +54,7 @@ export async function editRuns(configs: RunConfig[], chosen: string): Promise<Ru
     return out;
   };
   const drawList = () => {
-    list.replaceChildren(...items.map((i) => h('div', { role: 'option', 'aria-selected': String(i === current), onclick: () => select(i) }, badge(types.get(i.c.type)), h('span', { class: 'name' }, i.c.name || 'Sin nombre'))));
+    list.replaceChildren(...(proposal ? [h('div', { role: 'option', 'aria-selected': String(telling), onclick: tell }, icon('agent'), h('span', { class: 'name' }, 'Propuesta de la IA'))] : []), ...items.map((i) => h('div', { role: 'option', 'aria-selected': String(i === current), onclick: () => select(i) }, badge(types.get(i.c.type)), h('span', { class: 'name' }, i.c.name || 'Sin nombre'), i.ai ? h('span', { class: 'dir' }, 'nueva') : null)));
     removeButton.disabled = copyButton.disabled = !current;
   };
   list.addEventListener('keydown', (e) => {
@@ -60,9 +64,92 @@ export async function editRuns(configs: RunConfig[], chosen: string): Promise<Ru
   });
   function select(i: Item | null) {
     envProblem = () => '';
+    telling = false;
     current = i;
     drawList();
     if (i) form(i); else choose();
+  }
+
+  // ---------- With AI ----------
+
+  let proposal: Proposal | null = null;
+  let telling = false;
+  let asking: AbortController | null = null;
+  const aiButton = h('button', { type: 'button', class: 'runs-ai', onclick: () => attempt(propose) });
+  const aiMore = iconButton('down', 'Opciones de la IA', () => attempt(async () => menuUnder(aiMore, [whichAi(await listing())])));
+  aiMore.type = 'button';
+  const drawAi = () => {
+    aiButton.replaceChildren(icon('agent'), asking ? 'Detener' : 'Configurar con IA');
+    aiButton.title = asking ? '' : 'Mira el proyecto y propone cómo se arranca: programas, entornos, variables y pasos previos';
+    list.closest('.runs-body')?.classList.toggle('asking', !!asking);
+  };
+  async function consult(begun?: RunConfig): Promise<Proposal | null> {
+    if (asking) { asking.abort(); return null; }
+    const mine = (asking = new AbortController());
+    drawAi();
+    try {
+      const ai = await chosenAi();
+      return ai && (await agents<Proposal>('setup', { ...ai, begun }, mine.signal));
+    } catch (e) {
+      if (mine.signal.aborted) return null;
+      throw e;
+    } finally { asking = null; drawAi(); }
+  }
+  async function propose() {
+    const p = await consult();
+    if (!p) return;
+    const names = new Map<string, string>();
+    for (const c of p.configs) {
+      const name = unique(c.name);
+      names.set(c.name, name);
+      c.name = name;
+      items.push({ c, auto: '', ai: true });
+    }
+    // Those that start several say which by name.
+    for (const c of p.configs) if (c.type === 'compound') c.values.list = (c.values.list ?? '').split('\n').map((n) => names.get(n) ?? n).join('\n');
+    proposal = p;
+    tell();
+  }
+  /** What the AI says, besides the configurations themselves. */
+  function tell() {
+    const p = proposal!;
+    envProblem = () => '';
+    current = null;
+    telling = true;
+    drawList();
+    const step = (s: Proposal['steps'][number]) => {
+      const state = h('span', { class: 'muted', role: 'status' });
+      const go = h('button', { type: 'button', onclick: () => attempt(async () => {
+        go.disabled = true;
+        state.textContent = 'En marcha en el terminal…';
+        try { state.textContent = (await runAndWait(s.title || s.command, s.command, s.cwd)) === 0 ? 'Hecho' : 'Ha fallado. Mira el terminal'; } finally { go.disabled = false; }
+      }) }, 'Ejecutar');
+      return h('li', {}, h('div', {}, s.title || null, s.cwd && s.title ? ' ' : null, s.cwd ? h('span', { class: 'dir' }, s.cwd) : null), h('code', { class: 'runs-preview mono' }, s.command), h('div', { class: 'runs-step' }, go, state));
+    };
+    const added = items.filter((i) => i.ai).length;
+    page.replaceChildren(
+      h('h3', {}, 'Propuesta de la IA'),
+      h('p', {}, added ? 'Las configuraciones nuevas están en la lista. Revísalas: no se guarda nada hasta que pulses Guardar.' : 'No hay ninguna configuración nueva que añadir.'),
+      ...(p.steps.length ? [h('h3', {}, 'Antes de la primera vez'), h('p', { class: 'muted' }, 'Lee cada comando antes de ejecutarlo.'), h('ol', { class: 'runs-steps' }, ...p.steps.map(step))] : []),
+      ...(Object.keys(p.pythons).length ? [h('h3', {}, 'Entorno de Python'), ...Object.entries(p.pythons).map(([folder, value]) => {
+        const use = h('button', { type: 'button', onclick: () => attempt(async () => { await useEnv(folder, value); use.disabled = true; use.textContent = 'Elegido'; }) }, 'Usar este');
+        return h('div', { class: 'runs-step' }, h('code', {}, value), folder ? h('span', { class: 'dir' }, folder) : null, use);
+      })] : []),
+      ...(p.notes.length ? [h('h3', {}, 'Ten en cuenta'), h('ul', {}, ...p.notes.map((n) => h('li', {}, n)))] : []));
+  }
+  /** Fills in what is empty; what the user has written stays. */
+  async function complete(item: Item) {
+    const c = (await consult(item.c))?.configs.find((x) => x.type === item.c.type);
+    if (!c) return;
+    const own = item.c;
+    const before = JSON.stringify(own);
+    if (!own.cwd && !types.get(own.type)?.fields.some((f) => f.kind === 'file' && own.values[f.id])) own.cwd = c.cwd;
+    for (const [k, v] of Object.entries(c.values)) if (!own.values[k]) own.values[k] = v;
+    own.env = { ...c.env, ...own.env };
+    own.before ||= c.before;
+    if (item.auto || !own.name) { item.auto = ''; own.name = unique(c.name, item); }
+    if (JSON.stringify(own) === before) return toast('La IA no ha encontrado nada que añadir.');
+    if (current === item) select(item);
   }
 
   // ---------- Choosing a type ----------
@@ -89,6 +176,8 @@ export async function editRuns(configs: RunConfig[], chosen: string): Promise<Ru
       if (box.value.trim()) results.querySelector('button')?.click();
     });
     draw();
+    telling = false;
+    drawList();
     page.replaceChildren(h('h3', {}, 'Nueva configuración'), box, results);
     if (page.isConnected) box.focus();
   }
@@ -200,7 +289,7 @@ export async function editRuns(configs: RunConfig[], chosen: string): Promise<Ru
     const open = h('input', { type: 'checkbox', checked: c.values.open ? c.values.open === 'true' : t?.open, onchange: () => { c.values.open = String(open.checked); } });
     const runs = !['compound', 'web'].includes(c.type);
     page.replaceChildren(
-      h('div', { class: 'runs-title' }, badge(t), h('span', {}, t?.name ?? c.type)),
+      h('div', { class: 'runs-title' }, badge(t), h('span', {}, t?.name ?? c.type), h('span', { class: 'spacer' }), runs ? h('button', { type: 'button', class: 'runs-ai', title: 'Rellena lo que falta mirando el proyecto', onclick: () => attempt(() => complete(item)) }, icon('agent'), 'Completar con IA') : null),
       h('div', { class: 'runs-fields' },
         h('label', { class: 'wide' }, h('span', {}, 'Nombre'), nameInput),
         ...(t?.fields ?? []).map(fieldInput),
@@ -218,7 +307,7 @@ export async function editRuns(configs: RunConfig[], chosen: string): Promise<Ru
   const done = dialog({
     title: 'Configuraciones de ejecución', ok: 'Guardar', size: 'runs',
     body: [h('div', { class: 'runs-body' },
-      h('div', { class: 'runs-side' }, h('div', { class: 'runs-tools' }, addButton, h('span', { class: 'spacer' }), copyButton, removeButton), list,
+      h('div', { class: 'runs-side' }, h('div', { class: 'runs-tools' }, addButton, h('span', { class: 'spacer' }), copyButton, removeButton), h('div', { class: 'runs-tools' }, aiButton, aiMore), list,
         h('p', { class: 'muted' }, 'Se guardan en .ai-ide/run.json, dentro del proyecto.')), page)],
     submit: async () => {
       const problem = envProblem();
@@ -233,5 +322,9 @@ export async function editRuns(configs: RunConfig[], chosen: string): Promise<Ru
     },
   });
   select(current);
-  return (await done) ? saved : null;
+  drawAi();
+  if (ask) attempt(propose);
+  const ok = await done;
+  (asking as AbortController | null)?.abort();
+  return ok ? saved : null;
 }

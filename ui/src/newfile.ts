@@ -55,6 +55,7 @@ const GROUPS: [string, Kind[]][] = [
     k('Interfaz de Java', '.java', jvm('interface')), k('Enumeración de Java', '.java', jvm('enum')),
     k('Registro de Java', '.java', (n) => `${n.pack ? `package ${n.pack};\n\n` : ''}public record ${n.type}() {\n\n}\n`), k('Anotación de Java', '.java', jvm('@interface')),
     k('Kotlin', '.kt', kotlin), k('Clase de Kotlin', '.kt', (n) => `${kotlin(n)}class ${n.type} {\n\n}\n`), k('Script de Kotlin', '.kts'),
+    k('Reglas de Drools', '.drl', (n) => `package ${(/(?:^|\/)resources\/(.+)$/.exec(n.dir)?.[1] ?? n.pack.replaceAll('.', '/')).replace(/[^\w/]/g, '').split('/').filter(Boolean).join('.') || 'rules'};\n\nrule "${n.stem}"\n  when\n\n  then\n\nend\n`),
     k('Groovy', '.groovy'), k('Scala', '.scala'), k('Clase de C#', '.cs', (n) => `namespace ${space({ ...n, type: typeName(basename(n.dir) || project.name) })};\n\npublic class ${n.type}\n{\n\n}\n`), k('F#', '.fs'),
     k('Propiedades', '.properties'),
   ]],

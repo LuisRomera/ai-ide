@@ -252,9 +252,9 @@ class Pane {
 
   showBanner() {
     const d = this.current?.doc;
-    this.banner.hidden = !d || (!d.conflict && !d.external);
+    this.banner.hidden = !d || (!d.conflict && !d.external && !d.banner);
     if (!d || this.banner.hidden) return;
-    if (d.banner) return this.banner.replaceChildren(...d.banner());
+    if (d.banner && (d.external || !d.conflict)) return this.banner.replaceChildren(...d.banner());
     if (d.external) return this.banner.replaceChildren('Código de una librería, solo lectura');
     const gone = d.conflict === 'deleted';
     this.banner.replaceChildren(
@@ -266,6 +266,7 @@ class Pane {
 
 const panes: Pane[] = [];
 let focused: Pane;
+export const redrawBanners = () => panes.forEach((p) => p.showBanner());
 onKind.push((uri) => panes.forEach((p) => p.kind(uri)));
 export const editorArea = h('main', { class: 'editor-area' });
 

@@ -115,7 +115,7 @@ export const THEMES: Theme[] = [
     'code-text': 'f0cfcb', 'code-keyword': 'ff4d4d', 'code-string': 'eab07a', 'code-number': 'ff9e80', 'code-comment': 'a06a68', 'code-function': 'ffb3ab', 'code-class': 'ffd0a8', 'code-type': 'e58a8a', 'code-tag': 'ff5a52', 'code-attribute': 'f2b8a0', 'code-annotation': 'd9a441', 'code-regexp': 'ffc9c9', 'code-operator': 'd88c88',
     'term-black': '4a1a1e', 'term-magenta': 'd46a8a',
   }, { comment: 'italic', keyword: 'bold' }),
-  made('satanic', 'Satánico', true, '0a0809 120d0e eadfce b09d90 d00000 ff3b30 9aa05a ffb000 d9825b ff2a2a c9b48f ff6a00', {
+  made('embers', 'Brasas', true, '0a0809 120d0e eadfce b09d90 d00000 ff3b30 9aa05a ffb000 d9825b ff2a2a c9b48f ff6a00', {
     border: '35191a', hover: '261314', selected: '5a0a0a', 'input-border': '5a2a22', mark: '6a3a00', 'edit-line': '171011', 'edit-selection': '5e0d0d', 'edit-cursor': 'ff6a00', 'edit-number': '6b3a33', 'edit-number-active': 'ff6a00', 'edit-guide': '2c1617', 'edit-paused': '4d2600', 'edit-breakpoint': 'ff6a00',
     'code-text': 'e3d5c1', 'code-keyword': 'ff3030', 'code-string': 'ffb347', 'code-number': 'ff7a1a', 'code-comment': '8f6a62', 'code-function': 'ffd9a0', 'code-class': 'f25c54', 'code-type': 'e0784a', 'code-tag': 'ff3030', 'code-attribute': 'd9b382', 'code-annotation': 'c77dff', 'code-regexp': 'ff8fa3', 'code-operator': 'b88a78',
     'term-black': '3a2022', 'term-magenta': 'b55fd0',
@@ -141,13 +141,14 @@ export const chosenTheme = (c: Choice): Theme => themeById(c, c.theme === 'syste
 export function paint(t: Theme, page: Document = document) {
   const root = page.documentElement;
   root.dataset.theme = t.dark ? 'dark' : 'light';
-  root.dataset.look = t.from ?? t.id;
   root.style.colorScheme = root.dataset.theme;
   for (const [k, c] of Object.entries(t.colors)) root.style.setProperty(`--${k}`, c);
 }
+/** What is saved, with the old name of a theme changed to the one it has now. */
+export const savedPrefs = () => JSON.parse((localStorage.getItem('ai-ide.prefs') ?? '{}').replaceAll('"satanic"', '"embers"'));
 /** Before the preferences load, from what is saved. */
 export function paintSaved() {
-  try { paint(chosenTheme({ ...choice, ...JSON.parse(localStorage.getItem('ai-ide.prefs') ?? '{}') })); } catch { paint(THEMES[0]); }
+  try { paint(chosenTheme({ ...choice, ...savedPrefs() })); } catch { paint(THEMES[0]); }
 }
 
 /** Reads a theme saved from here, or one of VS Code. What it does not say is worked out from the rest. */

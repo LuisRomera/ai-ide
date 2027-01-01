@@ -1,6 +1,6 @@
 //! Git through the user's own `git`, so their credentials, hooks and signing apply.
 
-use crate::{invalid, resolve, Error, Result};
+use crate::{files, history, invalid, resolve, Error, Result};
 use serde::Serialize;
 use std::{io::Write, path::Path, time::Duration};
 
@@ -168,7 +168,7 @@ pub fn fetch(root: &Path, minutes: u64) -> Result<bool> {
 }
 
 /// Of these, only the name is told.
-fn is_secret(path: &str) -> bool {
+pub(crate) fn is_secret(path: &str) -> bool {
     let name = path.rsplit('/').next().unwrap_or(path).to_lowercase();
     let end = name.rsplit_once('.').map_or("", |n| n.1);
     (name.starts_with(".env") && !name.ends_with(".example")) || name.starts_with("id_") || name.starts_with("credentials") || name.starts_with("secret") || [".npmrc", ".pypirc", ".netrc", ".git-credentials"].contains(&name.as_str())
@@ -251,10 +251,60 @@ pub fn commit(root: &Path, paths: &[String], message: &str, amend: bool) -> Resu
     Ok(git(root, &["log", "-1", "--format=%h %s"])?.trim().to_owned())
 }
 
-/// Returns a tracked file to the last commit.
-pub fn revert(root: &Path, rel: &str) -> Result<()> {
-    resolve(root, rel)?;
-    git(root, &["checkout", "HEAD", "--", rel]).map(drop)
+/// Takes the changes of these paths back to the last commit. New files stop being added and, with
+/// `erase`, go to the trash. What is lost is kept in the local history, or in the trash if it cannot be there.
+pub fn rollback(root: &Path, paths: &[String], erase: bool) -> Result<()> {
+    for p in paths {
+        resolve(root, p)?;
+    }
+    let (mut back, mut new, mut gone) = (Vec::new(), Vec::new(), Vec::new());
+    for c in status(root)?.changes.into_iter().filter(|c| paths.contains(&c.path)) {
+        match c.status {
+            '?' if erase => gone.push(c.path),
+            '?' => {}
+            'R' => {
+                back.extend(c.from);
+                gone.push(c.path.clone());
+                new.push(c.path);
+            }
+            _ => back.push(c.path),
+        }
+    }
+    // Those that the last commit does not have cannot be taken from it.
+    let mut known = std::collections::HashSet::new();
+    for some in back.chunks(200) {
+        let some: Vec<&str> = some.iter().map(String::as_str).collect();
+        let out = git(root, &[&["ls-tree", "-z", "--name-only", "HEAD", "--"], some.as_slice()].concat()).unwrap_or_default();
+        known.extend(out.split('\0').map(str::to_owned));
+    }
+    let (back, added): (Vec<String>, Vec<String>) = back.into_iter().partition(|p| known.contains(p));
+    if erase {
+        gone.extend(added.iter().cloned());
+    }
+    new.extend(added);
+    for p in &back {
+        let file = root.join(p);
+        if file.symlink_metadata().is_ok_and(|m| m.is_file()) && !history::keep(root, p, &std::fs::read(&file)?) {
+            to_trash(root, p)?;
+        }
+    }
+    for p in &gone {
+        if root.join(p).symlink_metadata().is_ok() {
+            to_trash(root, p)?;
+        }
+    }
+    for (args, list) in [(&["rm", "--cached", "-f", "-q", "--ignore-unmatch", "--"][..], &new), (&["checkout", "HEAD", "--"][..], &back)] {
+        for some in list.chunks(200) {
+            let some: Vec<&str> = some.iter().map(String::as_str).collect();
+            git(root, &[args, some.as_slice()].concat())?;
+        }
+    }
+    Ok(())
+}
+
+fn to_trash(root: &Path, rel: &str) -> Result<()> {
+    // The tests are not to fill the trash of whoever runs them.
+    if cfg!(test) { Ok(std::fs::remove_file(root.join(rel))?) } else { files::delete(root, rel) }
 }
 
 pub fn branches(root: &Path) -> Result<Vec<String>> {
@@ -344,7 +394,7 @@ mod tests {
         fs::write(r.join("a"), "2\n").unwrap();
         assert_eq!(original(r, "a").unwrap(), "1\n");
         assert_eq!(original(r, "b").unwrap(), "");
-        revert(r, "a").unwrap();
+        rollback(r, &["a".into()], false).unwrap();
         assert_eq!(fs::read_to_string(r.join("a")).unwrap(), "1\n");
 
         git(r, &["mv", "a", "z"]).unwrap();
@@ -360,5 +410,55 @@ mod tests {
         assert_eq!(branches(r).unwrap().len(), 2);
         assert!(switch(r, "--orphan", false).is_err());
         assert!(commit(r, &["b".into()], " ", false).is_err());
+    }
+
+    #[test]
+    fn takes_back_only_what_is_chosen() {
+        let t = tempfile::tempdir().unwrap();
+        let top = t.path();
+        init(top).unwrap();
+        for (k, v) in [("user.name", "t"), ("user.email", "t@example.com"), ("commit.gpgsign", "false"), ("core.autocrlf", "false")] {
+            git(top, &["config", k, v]).unwrap();
+        }
+        // The project is a folder of the repository.
+        let r = &top.join("sub");
+        fs::create_dir(r).unwrap();
+        for f in ["a", "b", "gone", "old", "[x]"] {
+            fs::write(r.join(f), format!("{f} 1\n2\n3\n4\n")).unwrap();
+        }
+        let names = |l: &[&str]| l.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        commit(r, &names(&["a", "b", "gone", "old", "[x]"]), "uno", false).unwrap();
+        let left = || status(r).unwrap().changes.into_iter().map(|c| format!("{}{}", c.status, c.path)).collect::<Vec<_>>();
+        let change = || {
+            for f in ["a", "b", "[x]", "added", "new"] {
+                fs::write(r.join(f), "otro\n").unwrap();
+            }
+            let _ = fs::remove_file(r.join("gone"));
+            if r.join("old").exists() {
+                git(r, &["mv", "old", "moved"]).unwrap();
+            }
+            git(r, &["add", "a", "added"]).unwrap();
+        };
+        change();
+        rollback(r, &names(&["a", "gone", "added", "new", "moved"]), false).unwrap();
+        assert_eq!(left(), ["M[x]", "Mb", "?added", "?new"]);
+        assert!(r.join("old").exists() && !r.join("moved").exists() && r.join("gone").exists());
+        assert!(fs::read_to_string(r.join("a")).unwrap().starts_with("a 1"));
+
+        change();
+        rollback(r, &names(&["a", "[x]", "gone", "added", "new", "moved", "nada"]), true).unwrap();
+        assert_eq!(left(), ["Mb"]);
+        assert!(!r.join("added").exists() && !r.join("new").exists());
+        assert!(rollback(r, &names(&["../fuera"]), true).is_err());
+
+        // In the middle of a conflict.
+        commit(r, &names(&["b"]), "dos", false).unwrap();
+        git(r, &["switch", "-q", "-c", "otra", "HEAD~1"]).unwrap();
+        fs::write(r.join("b"), "de otra\n").unwrap();
+        commit(r, &names(&["b"]), "tres", false).unwrap();
+        assert!(git(r, &["merge", "-"]).is_err());
+        assert_eq!(left(), ["Ub"]);
+        rollback(r, &names(&["b"]), false).unwrap();
+        assert_eq!((left().len(), fs::read_to_string(r.join("b")).unwrap().as_str()), (0, "de otra\n"));
     }
 }

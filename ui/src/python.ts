@@ -82,6 +82,13 @@ export async function chooseEnv(folder = '') {
   }
 }
 
+/** Keeps the environment of a folder, without asking. */
+export async function useEnv(folder: string, value: string) {
+  const { settings } = await api.python();
+  await api.saveProjectSettings({ ...settings, ...(folder ? { pythons: { ...settings.pythons, [folder]: value } } : { python: value }) });
+  changed();
+}
+
 // ---------- Creating ----------
 
 export async function createEnv(folder = '') {

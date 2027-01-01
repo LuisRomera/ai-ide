@@ -211,6 +211,7 @@ public class Bridge {
                 case "columns" -> columns(meta, r);
                 case "names" -> names(meta, r);
                 case "query" -> query(this, r);
+                case "script" -> script(this, r);
                 default -> throw new Problem("Operación desconocida: " + op);
             };
         }
@@ -347,6 +348,24 @@ public class Bridge {
         String escape = meta.getSearchStringEscape();
         if (name == null || escape == null || escape.isEmpty()) return (String) name;
         return ((String) name).replace(escape, escape + escape).replace("_", escape + "_").replace("%", escape + "%");
+    }
+
+    /** As many statements of a list as fit in a moment: asking for each of thousands would take longer than running them. */
+    static Object script(Jdbc s, Map<String, Object> r) {
+        long end = System.nanoTime() + 150_000_000L;
+        List<Object> done = new ArrayList<>();
+        Map<String, Object> o = new LinkedHashMap<>();
+        o.put("done", done);
+        for (Object sql : (List<?>) r.get("list")) {
+            try {
+                done.add(query(s, of("sql", sql, "max", r.get("max"))));
+            } catch (Throwable e) {
+                o.put("error", explain(e));
+                break;
+            }
+            if (System.nanoTime() > end) break;
+        }
+        return o;
     }
 
     static Object query(Jdbc s, Map<String, Object> r) throws SQLException {

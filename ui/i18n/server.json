@@ -2,6 +2,7 @@
  "Avisa de errores, código confuso y fallos de seguridad mientras escribes. Necesita Java 25 o posterior",
  "«{0}» no es una ruta absoluta ni unas coordenadas de Maven como org.postgresql:postgresql:42.7.15",
  "Al sistema le faltan librerías que necesita Chrome. Instálalas con el gestor de paquetes. {0}",
+ "La IA no ha respondido con una configuración. Vuelve a intentarlo o elige otro modelo",
  "{0} está en solo lectura. Se cambia con el botón derecho en el panel de Kubernetes.",
  "{0} está en solo lectura. Se cambia con el botón derecho en el panel de Docker.",
  "Hace falta {0}, que no está instalado en la máquina donde se ejecuta el IDE.",

@@ -1,3 +1,4 @@
+import { isSqlFile, runSqlFile } from './database';
 import { api, basename, dirname, joinPath, RunConfig } from './api';
 import { commandButton } from './commands';
 import { openBrowser } from './browser';
@@ -58,7 +59,7 @@ async function choose() {
     ...(custom.length ? [null, ...custom.map(item)] : []),
     ...(detected.length ? [null, ...detected.map(item)] : []),
     null,
-    { label: 'Editar configuraciones…', run: edit },
+    { label: 'Editar configuraciones…', run: () => edit() }, { label: 'Configurar el proyecto con IA…', run: editWithAi },
   ]);
 }
 
@@ -68,7 +69,7 @@ const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 async function start(given: RunConfig, debugging = false): Promise<void> {
   const type = await runType(given.type);
   const { config: c } = await api.runResolve(given, debugging);
-  if (c.problem) return toast(`«${c.name}»: ${$s(c.problem)}.`, 'error', c.kind === 'custom' ? { label: 'Editar', run: edit } : undefined);
+  if (c.problem) return toast(`«${c.name}»: ${$s(c.problem)}.`, 'error', c.kind === 'custom' ? { label: 'Editar', run: () => edit() } : undefined);
   if (c.missing) {
     const tool = { java: 'jdk' }[c.missing];
     return toast(`Para ejecutar «${c.name}» hace falta ${c.missing}, que no está instalado en la máquina donde se ejecuta el IDE.`, 'error', tool ? { label: 'Instalar', run: () => hooks.install(tool) } : undefined);
@@ -149,6 +150,7 @@ async function startAll(c: RunConfig, debugging: boolean) {
 }
 
 export async function runFile(path: string) {
+  if (isSqlFile(path)) return runSqlFile(path);
   const { file } = await api.runnable(path);
   if (!file) {
     toast('No sé cómo ejecutar este tipo de archivo. Crea una configuración con el comando.', 'error');
@@ -186,7 +188,7 @@ export async function runWithArguments() {
 export async function debug() {
   if (chosen === CURRENT) {
     const path = activePath();
-    if (path) await debugFile(path);
+    if (path) await (isSqlFile(path) ? runFile(path) : debugFile(path));
     return;
   }
   const c = (await api.runnable('')).project.find((x) => x.name === chosen);
@@ -205,10 +207,11 @@ export async function run() {
   else pick(CURRENT);
 }
 
-export async function edit() {
+export const editWithAi = () => edit(true);
+export async function edit(ask = false) {
   configs = (await api.runnable('')).project;
   const before = configs.filter((c) => c.kind === 'custom').map((c) => c.name);
-  const saved = await editRuns(configs, chosen);
+  const saved = await editRuns(configs, chosen, ask);
   if (!saved) return;
   configs = (await api.runnable('')).project;
   const added = saved.filter((c) => !before.includes(c.name)).at(-1);

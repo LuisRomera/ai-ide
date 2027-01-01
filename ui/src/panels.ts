@@ -1,11 +1,12 @@
 import * as monaco from 'monaco-editor';
 import { api, basename, Change, dirname, Hit, project } from './api';
-import { checkDisk, getDoc, pathOf, reload, saveAll, uriOf } from './docs';
+import { checkDisk, pathOf, saveAll } from './docs';
 import { prefs } from './prefs';
-import { attempt, confirm, debounce, fileIcon, h, icon, iconButton, menu, MenuItem, menuUnder, toast } from './dom';
+import { attempt, confirm, copy, debounce, fileIcon, h, icon, iconButton, menu, MenuItem, menuUnder, toast } from './dom';
 import { choose, fetchAll, git, gitHooks, newBranch, pull, push, resolveWith, showLog, switchBranch } from './git';
 import { writeBar } from './message';
 import { diagnostics, onDiagnostics } from './lsp';
+import { rollback, STATUS } from './rollback';
 import { findings, sonarMenu } from './sonar';
 import { openDiff, openFile, openUri } from './tabs';
 import { setGit } from './tree';
@@ -23,10 +24,9 @@ const amend = h('input', { type: 'checkbox', onchange: () => attempt(async () =>
 }) });
 const commitForm = h('div', { class: 'commit-form' }, h('label', { class: 'check' }, amend, 'Corregir el último commit (amend)'), h('div', { class: 'commit-message' }, message, writeBar(message, () => ({ paths: chosenPaths(), amend: amend.checked }))), h('div', { class: 'buttons' }, commitButton, pushButton));
 export const commitPanel = h('section', { class: 'panel' },
-  h('header', {}, h('span', { class: 'panel-title' }, 'Commit'), iconButton('refresh', 'Actualizar', () => attempt(refreshGit))), changeList, commitForm);
+  h('header', {}, h('span', { class: 'panel-title' }, 'Commit'), iconButton('undo', 'Rollback…', () => attempt(() => rollback(tickedOnly()))), iconButton('refresh', 'Actualizar', () => attempt(refreshGit))), changeList, commitForm);
 export const branchButton = h('button', { class: 'picker', title: 'Rama de Git', onclick: () => attempt(() => branchMenu()) });
 
-const NAMES: Record<Change['status'], string> = { A: 'Añadido', M: 'Modificado', D: 'Borrado', R: 'Movido', '?': 'Sin seguimiento', U: 'En conflicto' };
 
 export async function refreshGit() {
   Object.assign(git, await api.git());
@@ -55,7 +55,7 @@ function drawChanges() {
   all.indeterminate = on.length > 0 && on.length < git.changes.length;
   changeList.replaceChildren(
     h('label', { class: 'row head' }, all, `${on.length} de ${git.changes.length} seleccionados`),
-    ...git.changes.slice(0, 1000).map((c) => h('div', { class: 'row', 'data-git': c.status, title: `${NAMES[c.status]}: ${c.from ? `${c.from} → ` : ''}${c.path}` },
+    ...git.changes.slice(0, 1000).map((c) => h('div', { class: 'row', 'data-git': c.status, title: `${STATUS[c.status]}: ${c.from ? `${c.from} → ` : ''}${c.path}`, oncontextmenu: (e: MouseEvent) => { e.preventDefault(); menu(e.clientX, e.clientY, changeMenu(c)); } },
       h('input', { type: 'checkbox', checked: !excluded.has(c.path), 'aria-label': `Incluir ${c.path}`, onchange: () => {
         if (!excluded.delete(c.path)) excluded.add(c.path);
         drawChanges();
@@ -64,22 +64,24 @@ function drawChanges() {
       c.status === 'U' ? iconButton('down', `Resolver el conflicto de ${c.path}`, (e) => menuUnder(e.currentTarget as HTMLElement, [
         { label: 'Usar la versión de mi rama', run: () => resolveWith(c.path, 'ours') }, { label: 'Usar la versión de la otra rama', run: () => resolveWith(c.path, 'theirs') },
         { label: 'Lo he resuelto a mano', run: async () => { await saveAll(); await api.gitRun('add', '--', c.path); await refreshGit(); } },
-      ])) : c.status === '?' ? null : iconButton('undo', `Descartar los cambios de ${c.path}`, () => attempt(() => revert(c))))));
+      ])) : c.status === '?' ? null : iconButton('undo', `Rollback de ${c.path}`, () => attempt(() => rollback([c.path]))))));
   if (git.changes.length > 1000) changeList.append(h('p', { class: 'hint' }, `… y ${git.changes.length - 1000} archivos más`));
 }
 
 const showChange = async (c: Change) => {
-  if (c.status === 'D') toast('El archivo está borrado. Puedes recuperarlo con el botón de descartar.');
+  if (c.status === 'D') toast('El archivo está borrado. Puedes recuperarlo con Rollback.');
   else await (c.status === '?' ? openFile(c.path) : openDiff(c.path));
 };
 
-async function revert(c: Change) {
-  if (c.status === 'A' || c.status === 'R') return toast('Descarta los archivos añadidos o movidos desde el terminal, con git restore.');
-  if (!(await confirm('Descartar cambios', `${c.path} volverá a como estaba en el último commit. No se puede deshacer.`, 'Descartar'))) return;
-  await api.gitDo('revert', { path: c.path });
-  const doc = getDoc(uriOf(c.path));
-  if (doc) await reload(doc);
-  await refreshGit();
+/** What is ticked for the commit, when it is not everything. */
+const tickedOnly = () => (git.changes.some((c) => excluded.has(c.path)) ? git.changes.filter((c) => !excluded.has(c.path)).map((c) => c.path) : undefined);
+function changeMenu(c: Change): (MenuItem | null)[] {
+  return [
+    { label: 'Rollback…', run: () => rollback([c.path]) }, { label: 'Rollback de los marcados…', disabled: !git.changes.some((x) => !excluded.has(x.path)), run: () => rollback(tickedOnly()) }, null,
+    { label: 'Ver los cambios', disabled: c.status === 'D' || c.status === '?', run: () => showChange(c) }, { label: 'Abrir el archivo', disabled: c.status === 'D', run: () => openFile(c.path) },
+    { label: 'Historial en Git', disabled: c.status === '?' || c.status === 'A', run: () => showLog(c.path) }, null,
+    { label: 'Copiar ruta', run: () => copy(c.path) },
+  ];
 }
 
 const chosenPaths = () => git.changes.filter((c) => !excluded.has(c.path)).flatMap((c) => (c.from ? [c.path, c.from] : [c.path]));
@@ -107,6 +109,7 @@ async function branchMenu(anchor: HTMLElement = branchButton) {
     { label: 'Traer cambios (pull)', key: git.behind ? `↓${git.behind}` : undefined, run: pull },
     { label: 'Enviar cambios (push)', key: git.ahead ? `↑${git.ahead}` : undefined, run: push },
     { label: 'Actualizar ramas remotas (fetch)', run: fetchAll },
+    { label: 'Rollback…', disabled: !git.changes.length, run: () => rollback() },
     { label: 'Historial', run: () => showLog() },
     { label: 'Nueva rama…', run: () => newBranch() }, { label: 'Cambiar a una rama remota…', run: remoteBranch },
     ...(rows.length ? [null] : []),

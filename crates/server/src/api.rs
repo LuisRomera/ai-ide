@@ -357,7 +357,7 @@ async fn git_original(Query(q): Query<At>) -> Reply {
 enum GitAction {
     Init { root: PathBuf },
     Commit { root: PathBuf, paths: Vec<String>, message: String, #[serde(default)] amend: bool },
-    Revert { root: PathBuf, path: String },
+    Rollback { root: PathBuf, paths: Vec<String>, #[serde(default)] erase: bool },
     Branches { root: PathBuf },
     Blame { root: PathBuf, path: String, line: u32, #[serde(default)] text: Option<String> },
     Fetch { root: PathBuf, minutes: u64 },
@@ -370,7 +370,7 @@ async fn git_action(Json(a): Json<GitAction>) -> Reply {
         Ok(match a {
             GitAction::Init { root } => json!(git::init(&root)?),
             GitAction::Commit { root, paths, message, amend } => json!(git::commit(&root, &paths, &message, amend)?),
-            GitAction::Revert { root, path } => json!(git::revert(&root, &path)?),
+            GitAction::Rollback { root, paths, erase } => json!(git::rollback(&root, &paths, erase)?),
             GitAction::Blame { root, path, line, text } => json!(git::blame(&root, &path, line, text.as_deref())?),
             GitAction::Fetch { root, minutes } => json!(git::fetch(&root, minutes)?),
             GitAction::Branches { root } => json!(git::branches(&root)?),

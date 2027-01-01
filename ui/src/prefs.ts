@@ -1,6 +1,6 @@
 import * as monaco from 'monaco-editor';
 import { chosen } from './i18n';
-import { choice, chosenTheme, onSystem, paint, Theme } from './themes';
+import { choice, chosenTheme, onSystem, paint, savedPrefs, Theme } from './themes';
 
 export interface Prefs {
   /** The name of a theme, or `system`: the one for the night or the one for the day, as the system says. */
@@ -35,7 +35,7 @@ export interface Prefs {
 
 const KEY = 'ai-ide.prefs';
 function load(): Partial<Prefs> {
-  try { return JSON.parse(localStorage.getItem(KEY) ?? '{}'); } catch { return {}; }
+  try { return savedPrefs(); } catch { return {}; }
 }
 export const defaults: Prefs = {
   ...choice, language: chosen, fontSize: 13, font: 'JetBrains Mono Variable', ligatures: true, lineHeight: 1.6,

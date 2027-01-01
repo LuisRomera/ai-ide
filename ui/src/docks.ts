@@ -40,7 +40,7 @@ const resizers: Record<Dock, HTMLElement> = {
 };
 const group = () => h('div', { class: 'strip-group' });
 const groups: Record<Place, HTMLElement> = { left: group(), leftBottom: group(), right: group(), rightBottom: group() };
-const more = iconButton('more', 'Mostrar u ocultar botones', () => chooseButtons());
+const more = iconButton('more', 'Botones ocultos', () => hiddenButtons());
 const strip = (label: string, side: string, top: Place, below: Place) => h('nav', { class: `strip ${side}`, 'aria-label': label }, groups[top], h('span', { class: 'spacer' }), groups[below]);
 const leftStrip = strip('Paneles', 'at-left', 'left', 'leftBottom');
 const rightStrip = strip('Paneles de la derecha', 'at-right', 'right', 'rightBottom');
@@ -63,7 +63,7 @@ export function setPanels(all: Record<string, Panel>, where: Record<Place, strin
     draggable(id, b);
     buttons.set(id, b);
   }
-  for (const s of [leftStrip, rightStrip]) s.addEventListener('contextmenu', (e) => { e.preventDefault(); chooseButtons(e.clientX, e.clientY); });
+  for (const s of [leftStrip, rightStrip]) s.addEventListener('contextmenu', (e) => { e.preventDefault(); menu(e.clientX, e.clientY, barMenu()); });
 }
 export const addBadge = (id: string, badge: HTMLElement) => buttons.get(id)!.append(badge);
 
@@ -133,6 +133,7 @@ function order(): Record<Place, string[]> {
   return Object.fromEntries(PLACES.map(({ id }) => [id, [...(saved[id] ?? []).filter((b) => panels[b]), ...home[id].filter((b) => !known.has(b))]])) as Record<Place, string[]>;
 }
 const isHidden = (id: string) => !!prefs.buttons.hidden?.includes(id);
+const hiddenOnes = () => { const o = order(); return PLACES.flatMap((p) => o[p.id]).filter(isHidden); };
 const visible = (place: Place) => order()[place].filter((id) => !isHidden(id));
 
 /** Each open panel, in the place where its button is now. */
@@ -164,6 +165,7 @@ function settle() {
   leftStrip.classList.toggle('empty', !left && !!right);
   rightStrip.classList.toggle('empty', !right);
   groups[left || !right ? 'left' : 'right'].after(more);
+  more.hidden = !hiddenOnes().length;
   body.classList.toggle('bare', !prefs.bars);
   seat();
   arrange();
@@ -194,25 +196,28 @@ function buttonMenu(id: string): (MenuItem | null)[] {
     { label: 'Llevar a', sub: () => PLACES.map((p) => ({ label: p.name, checked: p.id === here, run: () => { if (p.id !== here) place(id, p.id); } })) },
     { label: 'Más arriba', disabled: at <= 0, run: () => place(id, here, near[at - 1]) },
     { label: 'Más abajo', disabled: at === near.length - 1, run: () => place(id, here, near[at + 2]) },
-    null, { label: 'Mostrar u ocultar botones', run: () => chooseButtons() },
+    null, ...barMenu(),
   ];
 }
 
-/** The list of all of them, to tick those that are wanted. It stays open until something else is clicked. */
-export function chooseButtons(x?: number, y?: number, at = 0) {
-  if (x === undefined || y === undefined) {
-    const r = more.getBoundingClientRect();
-    [x, y] = r.width ? [r.left < innerWidth / 2 ? r.right + 4 : r.left - 4, r.top] : [60, 80];
-  }
-  const o = order();
-  const ids = PLACES.flatMap((p) => o[p.id]);
-  menu(x, y, [
-    ...ids.map((id, i) => ({ label: panels[id].label, key: keyText(panels[id].command), checked: !isHidden(id), run: () => { setHidden(id, !isHidden(id)); chooseButtons(x, y, i); } })),
-    null, { label: 'Barras de botones', checked: prefs.bars, run: toggleBars },
-    { label: 'Dejar los botones como venían', disabled: prefs.bars && !Object.keys(prefs.buttons).length, run: () => applyPrefs({ buttons: {}, bars: true }) },
-  ]);
-  if (at) document.querySelectorAll<HTMLElement>('.menu button')[at]?.focus();
+/** The hidden buttons, to bring them back. It stays open while there are more. */
+function hiddenMenu(x: number, y: number, at = 0) {
+  const ids = hiddenOnes();
+  if (!ids.length) return;
+  menu(x, y, ids.map((id, i) => ({ label: panels[id].label, key: keyText(panels[id].command), run: () => { setHidden(id, false); hiddenMenu(x, y, i); } })));
+  if (at) document.querySelectorAll<HTMLElement>('.menu button')[Math.min(at, ids.length - 1)]?.focus();
 }
+export function hiddenButtons() {
+  if (!hiddenOnes().length) return toast('No hay botones ocultos.');
+  const r = more.getBoundingClientRect();
+  if (r.width) hiddenMenu(r.left < innerWidth / 2 ? r.right + 4 : r.left - 4, r.top); else hiddenMenu(60, 80);
+}
+/** What concerns all the buttons. */
+export const barMenu = (): MenuItem[] => [
+  ...(hiddenOnes().length ? [{ label: 'Botones ocultos', sub: () => hiddenOnes().map((id) => ({ label: panels[id].label, key: keyText(panels[id].command), run: () => setHidden(id, false) })) }] : []),
+  { label: 'Barras de botones', checked: prefs.bars, run: toggleBars },
+  { label: 'Dejar los botones como venían', disabled: prefs.bars && !Object.keys(prefs.buttons).length, run: () => applyPrefs({ buttons: {}, bars: true }) },
+];
 
 // ---------- Moving them with the mouse ----------
 

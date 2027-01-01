@@ -7,6 +7,8 @@ export interface RunConfig {
   /** Worked out by the server from the rest. */
   command: string; vars?: Record<string, string>; url?: string; open?: boolean; missing?: string; problem?: string;
 }
+/** What an AI says about how the project is started. */
+export interface Proposal { configs: RunConfig[]; steps: { title: string; command: string; cwd: string }[]; pythons: Record<string, string>; notes: string[] }
 export interface ProjectSettings { python: string; pythons?: Record<string, string>; plain_terminal?: boolean }
 /** `value` is what the settings keep. */
 /** What to write to import a name, and where. */

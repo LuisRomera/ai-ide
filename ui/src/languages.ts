@@ -111,6 +111,7 @@ monaco.languages.registerDocumentRangeSemanticTokensProvider('*', {
   },
 });
 
+monaco.languages.register({ id: 'sql', extensions: ['.ddl', '.dml', '.pgsql'] });
 // The consoles of what is not SQL. These are not JavaScript or JSON files, so no language server should look at them.
 const STRINGS: monaco.languages.IMonarchLanguageRule[] = [[/"(?:[^"\\]|\\.)*"(?=\s*:)/, 'type'], [/"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'/, 'string'], [/-?\d+(?:\.\d+)?/, 'number'], [/\b(?:true|false|null)\b/, 'keyword']];
 for (const [id, extra] of Object.entries<monaco.languages.IMonarchLanguageRule[]>({

@@ -103,6 +103,7 @@ kbd { font: inherit; font-size: 12px; color: var(--muted); white-space: nowrap }
 .changes { flex: 1; overflow: auto }
 .changes .link { border: 0; padding: 0; display: flex; align-items: center; gap: 5px; flex: 1; min-width: 0; text-align: left; background: none }
 .changes .icon-button { opacity: 0 }
+.rollback-list { max-height: 45vh; min-height: 90px; border: 1px solid var(--border); border-radius: 6px; margin: 4px 0 10px } .rollback-list .row { cursor: pointer }
 .changes .row:hover .icon-button, .changes .icon-button:focus-visible { opacity: 1 }
 .commit-form { padding: 8px; border-top: 1px solid var(--border) }
 .commit-form textarea { width: 100%; resize: vertical; display: block; margin-bottom: 8px }
@@ -200,6 +201,8 @@ dialog.runs { width: min(980px, 96vw) }
 .runs-fields .wide { grid-column: 1 / -1 } .runs-fields > :not(.check) { display: grid; gap: 4px; align-content: start } .runs-fields > * > span:first-child { color: var(--muted) }
 .runs-fields .check, .runs-checks .check { display: flex; align-items: center; gap: 8px } .runs-checks { display: grid; gap: 6px }
 .runs-choice { display: grid } .runs-fields textarea { resize: vertical }
+.runs-ai { display: flex; align-items: center; justify-content: center; gap: 6px } .runs-tools .runs-ai { flex: 1 } .runs-title .runs-ai { font-weight: 400 } .asking .runs-ai .icon, .asking .runs-ai svg { color: var(--accent); animation: pulse 1s infinite alternate }
+.runs-items svg { width: 16px; flex: none; color: var(--accent) } .runs-steps { padding-left: 20px; margin: 0 } .runs-steps li { margin-bottom: 14px } .runs-steps code { display: block; margin: 5px 0; min-height: 0; white-space: pre-wrap } .runs-step { display: flex; align-items: center; gap: 8px }
 .runs-label { color: var(--muted); margin: 14px 0 4px }
 .runs-preview { background: var(--bg); border: 1px solid var(--border); border-radius: 6px; padding: 8px 10px; min-height: 34px; overflow-wrap: anywhere; user-select: text } .runs-preview .warn { color: var(--warning); margin-top: 6px }
 @media (max-width: 720px) { .runs-body { flex-direction: column; height: 72vh } .runs-side { width: auto; max-height: 30% } .runs-fields { grid-template-columns: 1fr } }
@@ -519,9 +522,6 @@ dialog.k8s-review { width: min(1200px, 96vw) } .k8s-diff { height: 60vh; border:
 .theme-looks { display: grid; gap: 10px; margin-top: 12px } .theme-parts { display: flex; flex-wrap: wrap; gap: 10px; align-items: center } .theme-chosen { background: var(--selected) } .theme-hover { background: var(--hover) } .theme-chosen, .theme-hover, mark { padding: 3px 8px; border-radius: 4px } mark { background: var(--mark); color: var(--text) }
 .theme-term { display: grid; grid-template-columns: repeat(8, 1fr); gap: 4px } .theme-term i { height: 18px; border-radius: 3px } .theme-warn { color: var(--warning) }
 @media (max-width: 900px) { .theme-edit { grid-template-columns: 1fr } }
-/* With no file open, this theme shows its star. */
-:root[data-look='satanic'] .empty { background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='-110 -110 220 220' fill='none' stroke='%23d00000' stroke-width='3'%3E%3Ccircle r='100'/%3E%3Ccircle r='92'/%3E%3Cpath d='M0 92L54 -74.400L-87.500 28.400H87.500L-54 -74.400z'/%3E%3C/svg%3E") center / min(60vh, 70%) no-repeat; background-blend-mode: normal }
-:root[data-look='satanic'] .empty::before { content: ''; position: absolute; inset: 0; background: var(--edit-bg); opacity: .8 } :root[data-look='satanic'] .empty > * { position: relative }
 /* Agents */
 .agent-body { flex: 1; min-height: 0; display: flex; flex-direction: column } .agents .link { border: 0; background: none; padding: 0; text-align: left; min-width: 0 }
 .agent-pick { display: flex; flex-wrap: wrap; gap: 4px; padding: 2px 12px 10px } .agent-pick button { border-color: transparent; padding: 4px 9px; display: flex; flex-direction: column; text-align: left; line-height: 1.25 } .agent-pick small { color: var(--muted); font-size: 11px }
@@ -582,3 +582,8 @@ dialog.k8s-review { width: min(1200px, 96vw) } .k8s-diff { height: 60vh; border:
 .api-sides { display: grid; grid-template-columns: 1fr 1fr; gap: 12px } .api-sides > :only-child { grid-column: 1 / -1 } .narrow .api-sides, [data-mode='both'] .api-sides { grid-template-columns: 1fr }
 .api-field, .api-schema details > summary { display: flex; flex-wrap: wrap; gap: 2px 8px; padding: 3px 0; border-bottom: 1px solid color-mix(in srgb, var(--border) 60%, transparent) } .api-schema details > summary::before { content: '›'; color: var(--muted) } .api-schema details[open] > summary::before { content: '⌄' } .api-schema .api-schema { padding-left: 16px; border-left: 2px solid var(--border) } .api-schema .mono { font-size: 11px }
 .api-status { display: flex; align-items: center; gap: 10px } .api-models { margin-top: 22px } .api-models > details { border: 1px solid var(--border); border-radius: 6px; margin-top: 6px } .api-models .api-schema:not(.api-schema .api-schema) { padding: 2px 10px 8px }
+.db-chip > .icon:last-child { transform: rotate(90deg) } .db-chip { display: inline-flex; align-items: center; gap: 6px; max-width: 320px } .db-chip .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.db-pick { display: flex; align-items: flex-end; gap: 8px } .db-pick label { flex: 1; min-width: 0 } .db-pick button { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap }
+.db-url { overflow-wrap: anywhere; font-size: 12px } .db-losses { color: var(--warn, var(--error)) } .db-losses ul { margin: 4px 0; padding-left: 20px; font-size: 12px; overflow-wrap: anywhere }
+.result-progress { align-self: center; padding: 0 8px; white-space: nowrap }
+button.out { display: block; width: 100%; padding: 0; border: 0; background: none; text-align: left; font: inherit; white-space: inherit; color: inherit } button.out.stderr { color: var(--error) } button.out:hover { background: var(--hover) }

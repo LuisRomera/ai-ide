@@ -99,9 +99,9 @@ const BADGES: [string, string, string][] = [
   ['java', 'J', '#e0705a'], ['kt kts', 'K', '#a97bff'], ['go', 'Go', '#4fb8d4'], ['c h', 'C', '#7a9fd0'], ['cpp cc cxx hpp', 'C+', '#7a9fd0'],
   ['cs', 'C#', '#9a75d6'], ['rb', 'Rb', '#d6605a'], ['php', 'Ph', '#8c93d0'], ['swift', 'Sw', '#ee7d50'], ['html htm', '<>', '#e07a50'],
   ['css scss less', '#', '#5a9be0'], ['json jsonc', '{}', '#c9a94f'], ['md mdx', 'M', '#7fa7c9'], ['toml yaml yml ini cfg conf lock', '≡', '#8f98a3'],
-  ['sh bash zsh fish ps1 bat', '$', '#7cb37a'], ['sql', 'Db', '#c98ac0'], ['mongo', 'Mg', '#7cb37a'], ['redis', 'Re', '#d6605a'], ['elastic', 'Es', '#5c9fd6'], ['svg png jpg jpeg gif webp ico', '▣', '#7cb37a'], ['xml', '<>', '#c99a5a'],
+  ['sh bash zsh fish ps1 bat', '$', '#7cb37a'], ['sql ddl dml pgsql', 'Db', '#c98ac0'], ['mongo', 'Mg', '#7cb37a'], ['redis', 'Re', '#d6605a'], ['elastic', 'Es', '#5c9fd6'], ['svg png jpg jpeg gif webp ico', '▣', '#7cb37a'], ['xml', '<>', '#c99a5a'],
   ['csv tsv', '▦', '#7cb37a'], ['txt log', '≡', '#8f98a3'], ['vue', 'V', '#7cb37a'], ['svelte', 'Sv', '#ee7d50'], ['astro', 'As', '#a97bff'], ['graphql', 'Gq', '#c98ac0'], ['ipynb', 'Ju', '#ee7d50'],
-  ['scala', 'Sc', '#d6605a'], ['dart', 'Da', '#4fb8d4'], ['lua', 'Lu', '#5a9be0'], ['r', 'R', '#5c9fd6'], ['tf', 'Tf', '#a97bff'], ['zig', 'Zg', '#d9b84a'], ['ex exs', 'Ex', '#a97bff'], ['jl', 'Jl', '#a97bff'], ['hs', 'Hs', '#8c93d0'],
+  ['drl rdrl dslr rdslr drlx dsl gdst', 'Dr', '#5c9fd6'], ['scala', 'Sc', '#d6605a'], ['dart', 'Da', '#4fb8d4'], ['lua', 'Lu', '#5a9be0'], ['r', 'R', '#5c9fd6'], ['tf', 'Tf', '#a97bff'], ['zig', 'Zg', '#d9b84a'], ['ex exs', 'Ex', '#a97bff'], ['jl', 'Jl', '#a97bff'], ['hs', 'Hs', '#8c93d0'],
 ];
 
 export function fileIcon(name: string): HTMLElement {
@@ -110,9 +110,11 @@ export function fileIcon(name: string): HTMLElement {
   return h('span', { class: 'badge', style: `color:${color}`, 'aria-hidden': 'true' }, text);
 }
 
+/** Where things that go over the rest are put: what is outside a dialog cannot be seen nor clicked. */
+const front = () => [...document.querySelectorAll('dialog[open]')].at(-1) ?? document.body;
 export function toast(message: string, kind: 'info' | 'error' = 'info', action?: { label: string; run: () => unknown }) {
-  let box = document.querySelector('.toasts');
-  if (!box) document.body.append((box = h('div', { class: 'toasts', role: 'status' })));
+  const box = document.querySelector('.toasts') ?? h('div', { class: 'toasts', role: 'status' });
+  if (box.parentElement !== front()) front().append(box);
   const el = h('div', { class: `toast ${kind}` }, h('div', { class: 'message' }, message,
     action ? h('button', { onclick: () => { el.remove(); attempt(action.run); } }, action.label) : null), iconButton('close', 'Cerrar aviso', () => el.remove()));
   box.append(el);
@@ -193,7 +195,7 @@ export function menu(x: number, y: number, items: (MenuItem | null)[], sideways:
       e.preventDefault();
       e.stopPropagation();
     });
-    document.body.append(el);
+    front().append(el);
     levels.push(el);
     const [px, py] = at(el);
     el.style.left = `${Math.max(4, Math.min(px, innerWidth - el.offsetWidth - 4))}px`;
@@ -235,7 +237,7 @@ export function dialog(opts: { title: string; body: Child[]; ok?: string; cancel
     }, h('h2', {}, opts.title), ...opts.body, error,
       h('div', { class: 'buttons' },
         opts.cancel === '' ? null : h('button', { type: 'button', onclick: () => el.close() }, opts.cancel ?? 'Cancelar'), ok));
-    const el = h('dialog', { class: opts.size ?? (opts.wide ? 'wide' : ''), onclose: () => { el.remove(); resolve(result); } }, form);
+    const el = h('dialog', { class: opts.size ?? (opts.wide ? 'wide' : ''), onclose: () => { el.remove(); const notices = el.querySelector('.toasts'); if (notices) front().append(notices); resolve(result); } }, form);
     // Global shortcuts must not act behind a dialog.
     el.addEventListener('keydown', (e) => e.stopPropagation());
     document.body.append(el);

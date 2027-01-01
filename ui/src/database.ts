@@ -1,19 +1,20 @@
 import { keyIs, keyText } from './commands';
 import * as monaco from 'monaco-editor';
 import { api, ApiError, Connection, Driver, project } from './api';
-import { onDocLoaded, schemes } from './docs';
-import { attempt, confirm, copy, dialog, h, icon, iconButton, menu, MenuItem, toast } from './dom';
+import { Doc, onDocLoaded, schemes } from './docs';
+import { attempt, confirm, copy, dialog, h, icon, iconButton, menu, MenuItem, menuUnder, toast } from './dom';
+import { basename } from './api';
 import { choose } from './git';
-import { begin, Rows, setRunning, showLog, showRows, showTable, View } from './results';
-import { aliases, statementAt, statements } from './sql';
+import { begin, Rows, setRunning, showLog, showProgress, showRows, showTable, View } from './results';
+import { aliases, losses, needsPsql, script, Statement, statementAt, statements, unfinished } from './sql';
 import { elastic } from './services/elastic';
 import { jms } from './services/jms';
 import { kafka } from './services/kafka';
 import { mongo } from './services/mongo';
 import { redis } from './services/redis';
-import { check, Service } from './services/common';
+import { check, plural, Service } from './services/common';
 import { pieceAt, pieces } from './services/consoles';
-import { activeDoc, activeEditor, dropPages, dropUri, openUri } from './tabs';
+import { activeDoc, activeEditor, dropPages, dropUri, openFile, openUri, redrawBanners } from './tabs';
 import { adopt } from './terminal';
 
 interface Info { product: string; quote: string; fold: 'lower' | 'upper' | '' }
@@ -316,9 +317,9 @@ function parse(d: Driver, url: string): Partial<Fields> | null {
   return (pattern.exec(url) ?? (d.id === 'mssql' ? pattern.exec(`${url};databaseName=`) : d.id === 'rabbitmq' ? pattern.exec(`${url}/`) : null))?.groups ?? null;
 }
 
-export async function newConnection() { await loadDatabases(); await edit(); }
+export async function newConnection() { await loadDatabases(); return edit(); }
 
-async function edit(c?: Connection) {
+async function edit(c?: Connection): Promise<Connection | undefined> {
   await loadDatabases();
   const type = h('select', { 'aria-label': 'Tipo de base de datos' }, h('optgroup', { label: 'Bases de datos SQL' }, ...drivers.filter((d) => d.kind === 'jdbc').map((d) => h('option', { value: d.id }, d.name)), h('option', { value: 'custom' }, 'Otra (cualquiera con conector JDBC)')),
     h('optgroup', { label: 'Mensajería' }, ...drivers.filter((d) => ['kafka', 'jms'].includes(d.kind)).map((d) => h('option', { value: d.id }, d.name)), h('option', { value: 'jms-custom' }, 'JMS: otro broker')),
@@ -450,7 +451,9 @@ async function edit(c?: Connection) {
   await reload();
   const fresh = connections.find((x) => x.id === saved!.id)!;
   draw();
+  redrawBanners();
   await nodes.get(fresh.id)!.toggle(true);
+  return fresh;
 }
 /** A password typed for a connection that must not store it, used for the first connection only. */
 const once = new Map<string, string>();
@@ -485,12 +488,14 @@ async function openConsole(c: Connection, text = '') {
   activeEditor().revealLine(model.getLineCount());
 }
 
+/** Connections as names that can be told apart. */
+const named = (list: Connection[]) => list.map((c, i) => (list.findIndex((x) => x.name === c.name) === i ? c.name : `${c.name} (${i + 1})`));
 async function pick(title: string, fits: (c: Connection) => boolean): Promise<Connection | undefined> {
   await loadDatabases();
   if (!connections.some(fits)) { await newConnection(); return connections.filter(fits).at(-1); }
   const fitting = connections.filter(fits);
   if (fitting.length === 1) return fitting[0];
-  const names = fitting.map((c, i) => (fitting.findIndex((x) => x.name === c.name) === i ? c.name : `${c.name} (${i + 1})`));
+  const names = named(fitting);
   const name = await choose(title, 'Conexión', names, 'Usar');
   return name ? fitting[names.indexOf(name)] : undefined;
 }
@@ -502,11 +507,52 @@ export async function consoleHere() {
 /** Which connection each .sql file of the project uses. */
 const storage = () => `ai-ide.sql:${project.root}`;
 const chosen = (): Record<string, string> => { try { return JSON.parse(localStorage.getItem(storage()) ?? '{}'); } catch { return {}; } };
+const isSql = (c: Connection) => !serviceOf(c);
+function use(path: string, c: Connection) {
+  localStorage.setItem(storage(), JSON.stringify({ ...chosen(), [path]: c.id }));
+  redrawBanners();
+}
+/** Sets up a connection for what is being done with a SQL file. */
+async function newSql(): Promise<Connection | undefined> {
+  const c = await newConnection();
+  if (c && !isSql(c)) throw new Error('Esa conexión no entiende SQL. Elige una base de datos SQL');
+  return c;
+}
+/** Asks for the connection of a file: one of those there are, or a new one. */
+async function askConnection(title: string, ok: string, path: string, body: (c: Connection) => (HTMLElement | null)[] = () => []): Promise<Connection | undefined> {
+  await loadDatabases();
+  const fitting = connections.filter(isSql);
+  if (!fitting.length) {
+    const c = await newSql();
+    // With something else to say, it is still to be seen before going on.
+    if (!c) return undefined;
+    use(path, c);
+    return ok === 'Usar' ? c : askConnection(title, ok, path, body);
+  }
+  const names = named(fitting);
+  const select = h('select', { onchange: () => draw() }, ...fitting.map((c, i) => h('option', { value: c.id }, `${names[i]} · ${driverName(c)}`)));
+  select.value = chosen()[path] ?? '';
+  if (!select.value) select.value = fitting[0].id;
+  const rest = h('div', { class: 'db-form' });
+  const now = () => fitting.find((c) => c.id === select.value)!;
+  const draw = () => rest.replaceChildren(h('p', { class: 'muted mono db-url' }, now().url), ...body(now()).filter((x) => x !== null));
+  draw();
+  let another = false;
+  const form = h('div', { class: 'db-form' }, h('div', { class: 'db-pick' }, h('label', {}, 'Base de datos', select),
+    h('button', { type: 'button', onclick: (e: Event) => { another = true; (e.target as HTMLElement).closest('dialog')!.close(); } }, icon('plus'), 'Configurar otra…')), rest);
+  const done = await dialog({ title, ok, wide: true, body: [form] });
+  if (another) {
+    const c = await newSql();
+    if (c) use(path, c);
+    return c && ok === 'Usar' ? c : askConnection(title, ok, path, body);
+  }
+  if (!done) return undefined;
+  use(path, now());
+  return now();
+}
 export async function pickConnection() {
   const d = activeDoc()!;
-  const c = await pick(`Base de datos para ${d.name}`, (c) => !serviceOf(c));
-  if (c) localStorage.setItem(storage(), JSON.stringify({ ...chosen(), [d.path]: c.id }));
-  return c;
+  return askConnection(`Base de datos para ${d.name}`, 'Usar', d.path);
 }
 const connectionOf = (d: { uri: string; path: string }) => connections.find((c) => c.id === (idOf(d.uri) ?? chosen()[d.path]));
 
@@ -566,27 +612,92 @@ export async function runSql() {
   await busy(c, () => runAll(c, d.uri, list));
 }
 
-async function runAll(c: Connection, source: string, list: string[]) {
+export const isSqlFile = (path: string) => /\.(sql|ddl|dml|pgsql)$/i.test(path);
+
+/** Runs a whole file, after saying where and what it has. */
+export async function runSqlFile(path: string) {
+  await openFile(path);
+  const d = activeDoc();
+  if (d?.path !== path) return;
+  const text = d.model.getValue();
+  let list: Statement[] = [];
+  const keep = check('Seguir con las demás si una consulta falla');
+  const c = await askConnection(`Ejecutar ${basename(path)}`, 'Ejecutar', path, (c) => {
+    list = script(text, c.driver);
+    const lost = losses(list);
+    return [
+      h('p', {}, list.length ? `Se ejecutará el archivo entero: ${plural(list.length, 'consulta', 'consultas')}.` : 'El archivo no tiene ninguna consulta.'),
+      lost.length ? h('div', { class: 'db-losses' }, h('p', {}, 'Borra o cambia tablas enteras:'), h('ul', { class: 'mono' }, ...lost.slice(0, 5).map((t) => h('li', {}, t))), lost.length > 5 ? h('p', { class: 'muted' }, `y ${lost.length - 5} más`) : null) : null,
+      c.driver === 'postgresql' && needsPsql(text) ? h('p', { class: 'db-note bad' }, 'Este archivo tiene órdenes que solo entiende psql, como COPY … FROM stdin, y fallarán. Si es una copia de seguridad, expórtala con pg_dump --inserts.') : null,
+      list.length > 1 ? keep.el : null,
+    ];
+  });
+  if (!c) return;
+  if (!list.length) return toast('El archivo no tiene ninguna consulta.');
+  // While the dialog was open the text may have changed from the disk.
+  const model = d.model;
+  const lines = text === model.getValue() ? list.map((s) => model.getPositionAt(s.start).lineNumber) : undefined;
+  await busy(c, () => runAll(c, d.uri, list.map((s) => s.text), { keep: keep.box.checked, path, lines }));
+}
+/** The bar above a SQL file: where it runs. */
+function bar(d: Doc): (globalThis.Node | string)[] {
+  const c = connectionOf(d);
+  const pickHere = h('button', { class: 'db-chip', title: 'Elegir la base de datos de este archivo', onclick: () => attempt(async () => {
+    await loadDatabases();
+    const fitting = connections.filter(isSql);
+    const names = named(fitting);
+    menuUnder(pickHere, [...fitting.map((x, i) => ({ label: names[i], checked: x.id === connectionOf(d)?.id, run: () => use(d.path, x) })), fitting.length ? null : undefined, { label: 'Configurar otra…', run: async () => { const x = await newSql(); if (x) use(d.path, x); } }].filter((x) => x !== undefined));
+  }) }, icon('database'), h('span', { class: 'name' }, c?.name ?? 'Elegir base de datos'), icon('chevron'));
+  return [pickHere, h('button', { onclick: () => attempt(() => runSqlFile(d.path)) }, 'Ejecutar todo'), h('span', { class: 'muted' }, '{key} ejecuta la consulta del cursor o la selección'.replace('{key}', keyText('sql-run')))];
+}
+
+/** A whole file: whether to go on after an error, and where each statement is. */
+interface Whole { keep: boolean; path: string; lines?: number[] }
+/** Lines of the log that are kept: a dump may have thousands of statements. */
+const LOG = 500;
+/** Statements sent at once. The database gives back what it did in a moment, so that the progress is seen and it can be stopped. */
+const BATCH = 200;
+
+async function runAll(c: Connection, source: string, list: string[], file?: Whole) {
   await connect(c);
   begin(source);
-  const log: { text: string; error?: boolean }[] = [];
-  let shown = 0;
-  for (const sql of list) {
-    const short = sql.replace(/\s+/g, ' ').slice(0, 120);
-    try {
-      const { results, ms } = await query(c, sql);
+  const log: { text: string; error?: boolean; go?: () => unknown }[] = [];
+  const started = performance.now();
+  let [shown, done, failed, drawn] = [0, 0, 0, 0];
+  const short = (i: number) => `${file?.lines ? `${file.lines[i]}: ` : ''}${list[i].slice(0, 1000).replace(/\s+/g, ' ').slice(0, 120)}`;
+  const go = (i: number) => { const line = file?.lines?.[i]; return line ? () => openFile(file!.path, { startLineNumber: line, startColumn: 1, endLineNumber: line, endColumn: 1 }) : undefined; };
+  for (let i = 0; i < list.length && !stopped; ) {
+    if (list.length > 1 && performance.now() - drawn > 100) { showProgress(`${i + 1} / ${list.length}`); drawn = performance.now(); }
+    let answer: { done: Answer[]; error?: string };
+    try { answer = await ask(c, 'script', { list: list.slice(i, i + BATCH), max: PAGE }); } catch (e) { answer = { done: [], error: (e as Error).message }; }
+    for (const { results, ms } of answer.done) {
+      const sql = list[i];
+      done++;
       for (const r of results) {
-        if (!r.columns) log.push({ text: `${short}\n  ${r.updated === 1 ? '1 fila afectada' : `${r.updated} filas afectadas`} · ${ms} ms` });
+        if (!r.columns) log.push({ text: `${short(i)}\n  ${r.updated === 1 ? '1 fila afectada' : `${r.updated} filas afectadas`} · ${ms} ms`, go: go(i) });
         // A long script must not leave a tab for each of its queries.
         else if (shown < 20) showRows(source, list.length > 1 || results.length > 1 ? `Resultado ${++shown}` : `Resultado de ${c.name}`, r as Rows, ms, again(c, source, sql, list.length === 1 && results.length === 1));
       }
-    } catch (e) {
-      log.push({ text: `${short}\n  ${(e as Error).message}`, error: true });
-      break;
+      i++;
     }
-    if (stopped) break;
+    if (answer.error === undefined) continue;
+    failed++;
+    log.push({ text: `${short(i)}\n  ${answer.error}`, error: true, go: go(i) });
+    i++;
+    if (!file?.keep || !open.has(c.id)) break;
   }
-  if (log.length) showLog(source, log);
+  // What was left half done must not stay open for the next query.
+  if (file && open.has(c.id) && unfinished(list.slice(0, done + failed))) {
+    await query(c, 'ROLLBACK').then(() => log.push({ text: 'La transacción quedó sin terminar y se ha deshecho.', error: true }), () => {});
+  }
+  // One query that gives rows says enough with them.
+  if (file && (list.length > 1 || log.length)) {
+    const errors = log.filter((l) => l.error);
+    const rest = log.filter((l) => !l.error);
+    const cut = log.length > LOG;
+    const total = `${done} de ${list.length} consultas ejecutadas en ${c.name} · ${failed ? plural(failed, 'error', 'errores') : 'sin errores'} · ${Math.round(performance.now() - started)} ms`;
+    showLog(source, [{ text: stopped ? `${total} · detenido` : total, error: failed > 0 }, ...(cut ? [...errors.slice(0, LOG), ...rest.slice(-Math.max(0, LOG - errors.length))] : log)]);
+  } else if (log.length) showLog(source, log);
   if (list.some((s) => /^\s*(create|alter|drop|rename)\b/i.test(s))) await refresh(c);
 }
 
@@ -656,5 +767,9 @@ monaco.languages.registerCompletionItemProvider('sql', {
     ] };
   },
 });
-// A .sql file with a connection chosen before gets its completion without opening the panel.
-onDocLoaded.push((d) => { if (d.model.getLanguageId() === 'sql' && !loaded && chosen()[d.path]) attempt(loadDatabases); });
+onDocLoaded.push((d) => {
+  if (d.model.getLanguageId() !== 'sql' || d.external) return;
+  d.banner = () => bar(d);
+  // With a connection chosen before, the file gets its completion without opening the panel.
+  if (!loaded && chosen()[d.path]) attempt(async () => { await loadDatabases(); redrawBanners(); });
+});

@@ -37,6 +37,7 @@ Busca errores, código confuso y fallos de seguridad mientras escribes, en Pytho
 - Al final de la línea actual: quién la cambió, cuándo y en qué commit. Al pulsarlo se abre el commit.
 - En el margen: lo añadido, cambiado o borrado desde el último commit. Al pulsar una marca se ve lo que había y se puede deshacer solo ese trozo (`Ctrl+Alt+Z`). `Ctrl+Alt+Mayús+↓` y `↑` van de un cambio a otro.
 - En la barra de estado: commits por enviar (↑) y por traer (↓), y archivos con cambios (●).
+- «Rollback…» devuelve archivos al último commit. Está en los menús de Git, en el panel Commit y con el botón derecho sobre archivos y carpetas con cambios. Se eligen en una lista, y lo que se quita queda en el historial local o en la papelera.
 - Cada 15 minutos mira si hay algo nuevo en el repositorio remoto, y avisa. Nunca pide contraseñas. Se cambia o se apaga en Configuración → Editor → Git.
 - El mensaje del commit lo escribe o lo completa la IA con el botón ✦ o `Ctrl+Espacio`: Claude Code, Antigravity, OpenCode o cualquier modelo por API. Sigue el idioma y el estilo de los commits anteriores. Se le envían los cambios elegidos, salvo el contenido de archivos que suelen tener secretos (`.env`, claves, certificados…).
 
@@ -44,11 +45,15 @@ Busca errores, código confuso y fallos de seguridad mientras escribes, en Pytho
 
 Los documentos de OpenAPI (3.0, 3.1 y 3.2) y Swagger 2.0, en YAML o JSON, se comprueban y se completan mientras escribes, incluidas las referencias `$ref`, también a otros archivos. Al lado se ve la página de la API, desde la que se prueban las operaciones: parámetros, cuerpo, archivos, autorización y respuesta, o se copian como cURL. Las peticiones salen de la máquina donde se ejecuta el IDE. «Traer el OpenAPI de un servidor…» lo descarga de una aplicación en marcha, como las de FastAPI o Spring.
 
+## Drools
+
+Los archivos `.drl` (y `.dslr`, `.dsl`) se reconocen solos. Se colorean y se completan: atributos, condiciones, acciones, variables, tipos declarados, y los campos y métodos de las clases de Java o Kotlin del proyecto, cuyo `import` se añade solo. Ctrl/⌘+clic lleva a la clase, al campo, a la regla que se extiende o a donde se define una variable. Avisa si falta `end` o `then`, si un paréntesis no se cierra o si una regla está repetida. Las tablas `.gdst`, `.dmn` y `.bpmn` se abren como XML.
+
 ## Botones de los paneles
 
 Hay una barra de botones a cada lado. Arrastra un botón para cambiarlo de orden o llevarlo a la otra barra:
 su panel se abre en ese lado, o debajo del editor si el botón está en la parte de abajo. Con el botón derecho se
-puede ocultar o mover sin arrastrar, y los tres puntos muestran la lista para elegir cuáles se ven. Un panel con el
+puede ocultar o mover sin arrastrar, y los tres puntos, que solo salen si hay alguno oculto, sirven para recuperarlos. Un panel con el
 botón oculto se sigue abriendo con su atajo o desde Ver, Paneles; ahí también se ocultan las barras enteras.
 
 ## Mover y copiar archivos
@@ -78,6 +83,9 @@ de Cargo, npm, Maven, Gradle, Go, .NET, CMake, Make y otros.
   argumentos, módulo) y enseña el comando que resulta. También tienen variables de entorno
   (`CLAVE=valor;OTRA=valor`, o en una tabla con el botón de al lado; se puede pegar un `.env`), un comando
   previo y «Varias a la vez». Se guardan en `.ai-ide/run.json`.
+- «Configurar con IA» mira el proyecto y propone cómo se arranca: programas, `.venv`, variables y los pasos de
+  la primera vez. «Completar con IA» rellena lo que falta de una. No se guarda ni se ejecuta nada sin que lo
+  apruebes. De los archivos con secretos, como `.env`, solo se envía el nombre.
 - **Webs:** al ejecutar Vite, Next.js y demás, la página se abre en el navegador del IDE cuando el
   servidor está listo; con Depurar, además, conectada al depurador.
 - **Lenguajes nuevos o cambiados:** Ajustes, Ejecución, o `languages.json` en la carpeta de configuración
@@ -243,7 +251,9 @@ primera vez, en `~/.local/share/ai-ide/drivers`. Necesita Java 17 o posterior; s
 
 El panel muestra esquemas, tablas y columnas. Doble clic en una tabla enseña sus datos, que se pueden filtrar, ordenar
 y descargar como CSV. En una consola SQL, o en un archivo `.sql` del proyecto, Ctrl+Intro ejecuta la consulta del
-cursor o la selección. Las conexiones se guardan en `databases.json`, en la carpeta de configuración; las contraseñas,
+cursor o la selección. Un archivo `.sql` también se ejecuta entero: con ▶, con «Ejecutar todo» en su barra o con el botón
+derecho en el árbol. Antes se elige la base de datos, o se configura una nueva, y se avisa de lo que borra. Se entienden
+`GO` de SQL Server y `DELIMITER` de MySQL, pero no las órdenes de `psql`. Las conexiones se guardan en `databases.json`, en la carpeta de configuración; las contraseñas,
 solo si se pide, sin cifrar y con permisos solo para el usuario.
 
 Kafka, MongoDB, Redis, Elasticsearch (y OpenSearch) y JMS se conectan desde el mismo sitio. Doble clic en el árbol abre una
@@ -275,7 +285,7 @@ selección como bloque. Con teclado español, donde la barra está en Mayús+7, 
 
 En Ajustes, Apariencia, se elige el tema, o uno para cuando el sistema está oscuro y otro para cuando
 está claro. Oscuros: Oscuro, Dracula, Catppuccin Mocha, Tokyo Night, One Dark Pro, Nord, Gruvbox, Rosé
-Pine, Rojo sangre y Satánico. Claros: Claro, GitHub Light y Solarized Light.
+Pine, Rojo sangre y Brasas. Claros: Claro, GitHub Light y Solarized Light.
 
 En Ver, Temas de color, está el editor: cambia todos los colores de la interfaz, el código, Git y el
 terminal, o saca un tema entero de unos pocos colores. Un tema se exporta a un archivo, y se importan

@@ -142,7 +142,7 @@ function select(path: string, more = false) {
 }
 
 /** Those chosen, or the one given if it is not among them. */
-const chosen = (path = selected) => (marked.has(path) ? [...marked] : [path]).filter((p) => p && !isLibrary(p));
+export const chosen = (path = selected) => (marked.has(path) ? [...marked] : [path]).filter((p) => p && !isLibrary(p));
 
 async function toggle(path: string, open = !expanded.has(path)) {
   if (open) {
@@ -242,7 +242,7 @@ function context(path: string, x: number, y: number) {
   ];
   if (e && !e.dir) {
     items.unshift(...beside(uriOf(path)), null);
-    items.push(null, { label: `Ejecutar ${e.name}`, run: () => runFile(path) }, { label: `Depurar ${e.name}`, run: () => debugFile(path) });
+    items.push(null, { label: `Ejecutar ${e.name}`, run: () => runFile(path) }, ...(/\.(sql|ddl|dml|pgsql)$/i.test(path) ? [] : [{ label: `Depurar ${e.name}`, run: () => debugFile(path) }]));
     if (git && git !== '?' && git !== 'D') items.push({ label: 'Ver cambios', run: () => openDiff(path) });
   }
   items.push(null);

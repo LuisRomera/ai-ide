@@ -13,7 +13,7 @@ import { cloudPanel, loadCloud } from './cloud/panel';
 import { addEngine, dockerFile, dockerPanel, loadDocker } from './docker/panel';
 import { canRunQuery, consoleHere, databasePanel, loadDatabases, newConnection, pickConnection, runSql, stopSql, sqlRunning } from './database';
 import * as dbg from './debug';
-import { addBadge, chooseButtons, docksAround, hidePanels, isOpen, loadOpen, panelCommands, reveal, setPanels, show, toggleBars } from './docks';
+import { addBadge, docksAround, hiddenButtons, hidePanels, isOpen, loadOpen, panelCommands, reveal, setPanels, show, toggleBars } from './docks';
 import { breakpointsDialog, buildTools, debugPanel, evaluateDialog, focusConsole, watchSelection } from './debugpanel';
 import { absolute, allDocs, beforeSave, checkDisk, onDocSaved, reload, saveAll, saveByUser } from './docs';
 import { attempt, confirm, copy, debounce, dialog, h, icon, menu, menuUnder, MenuItem, toast } from './dom';
@@ -26,10 +26,12 @@ import { agentsPanel, askAbout, loadAgents, newTalk, panelHooks, waitingCount, w
 import { branchButton, commitPanel, gitStatus, watchRemote, focusSearch, loadTodos, problemCount, problemsPanel, projectTitle, refreshGit, searchPanel, todoPanel } from './panels';
 import { applyPrefs, onPrefs, prefs, theme } from './prefs';
 import { chooseEnv, pythonStatus } from './python';
-import { canRun, debug, edit as editRuns, loadRun, run, runBar, runFile, runWithArguments } from './run';
+import { hasChanges, rollback, rollbackItem } from './rollback';
+import { canRun, debug, edit as editRuns, editWithAi, loadRun, run, runBar, runFile, runWithArguments } from './run';
 import { debugInBrowser, openBrowser } from './browser';
 import { resultsPanel, resultsHooks } from './results';
 import { jump, undoHere } from './gitline';
+import './drools';
 import { bring } from './openapi';
 import { openSettings } from './settings';
 import { checkChanged, chooseRules, restartSonar, sonarStatus } from './sonar';
@@ -159,7 +161,7 @@ register('Ver',
   ...panelCommands(['search', 'browser', 'terminal']),
   { id: 'panel-terminal', name: 'Panel Terminal', key: 'Alt+F12', run: toggleTerminal, checked: () => isOpen('terminal') },
   { id: 'hide-panels', name: 'Ocultar o mostrar todos los paneles', key: 'Ctrl+Shift+F12', run: hidePanels },
-  { id: 'panel-buttons', name: 'Mostrar u ocultar botones', run: () => chooseButtons() },
+  { id: 'panel-buttons', name: 'Botones ocultos', run: hiddenButtons },
   { id: 'button-bars', name: 'Barras de botones', run: toggleBars, checked: () => prefs.bars },
   { id: 'fullscreen', name: 'Pantalla completa', key: 'F11', run: toggleFull, native: () => !desktop(), checked: isFull },
   ...([['code', 'solo el código'], ['both', 'código y vista previa'], ['preview', 'solo la vista previa']] as const).map(([m, name]) => (
@@ -216,7 +218,7 @@ register('Ejecutar y depurar',
   { id: 'sql-run', name: 'Ejecutar la consulta', key: 'Ctrl+Enter', run: runSql, when: () => canRunQuery() && (editorFocused() || !!document.querySelector('.menu')) },
   { id: 'sql-stop', name: 'Detener la consulta', run: stopSql, when: sqlRunning },
   { id: 'sql-console', name: 'Abrir una consola de base de datos…', run: consoleHere }, { id: 'sql-connection', name: 'Elegir la base de datos de este archivo SQL…', run: pickConnection, when: () => editable() && activeDoc()!.model.getLanguageId() === 'sql' },
-  { id: 'run-args', name: 'Ejecutar con argumentos…', run: runWithArguments, when: editable }, { id: 'run-edit', name: 'Editar configuraciones…', run: editRuns },
+  { id: 'run-args', name: 'Ejecutar con argumentos…', run: runWithArguments, when: editable }, { id: 'run-edit', name: 'Editar configuraciones…', run: () => editRuns() }, { id: 'run-ai', name: 'Configurar el proyecto con IA…', run: editWithAi },
   { id: 'attach', name: 'Conectar el depurador a un programa…', run: attachDialog },
   { id: 'browser', name: 'Abrir el navegador', key: 'Alt+F2', run: () => openBrowser() }, { id: 'browser-debug', name: 'Depurar una página web en el navegador', run: debugInBrowser },
   { id: 'stop', name: 'Detener', key: 'Ctrl+F2', run: () => (dbg.active() ? dbg.stop() : stopCommand()), when: () => dbg.active() || isRunning() },
@@ -232,6 +234,7 @@ register('Ejecutar y depurar',
 );
 register('Git',
   { id: 'commit', name: 'Commit…', key: 'Ctrl+K', run: () => show('commit'), when: git.inRepo }, { id: 'push', name: 'Push', key: 'Ctrl+Shift+K', run: git.push, when: git.inRepo },
+  { id: 'rollback', name: 'Rollback…', run: () => rollback(), when: () => git.inRepo() && hasChanges() }, { id: 'rollback-file', name: 'Rollback de este archivo…', run: () => rollback([activePath()!]), when: () => git.inRepo() && editable() && hasChanges(activePath()) },
   { id: 'pull', name: 'Pull', key: 'Ctrl+T', run: git.pull, when: git.inRepo }, { id: 'fetch', name: 'Fetch', run: git.fetchAll, when: git.inRepo },
   { id: 'log', name: 'Ver el historial', run: () => git.showLog(), when: git.inRepo }, { id: 'file-log', name: 'Historial de este archivo', run: () => git.showLog(activePath()!), when: () => git.inRepo() && editable() },
   { id: 'blame', name: 'Autor de cada línea (blame)', run: git.blame, when: () => git.inRepo() && editable(), checked: () => git.isBlamed() },
@@ -289,9 +292,9 @@ const bar = menuBar([
   ['Navegar', () => items('back forward - everywhere go-symbol go-file line structure - definition implementation type usages - callers callees subtypes supertypes - next-problem previous-problem bracket reveal')],
   ['Código', () => [...items('agent-ask agent-new - generate complete fix - comment comment-paragraph comment-block - format format-selection imports indent - line-up line-down'), sub('Plegar', 'fold unfold fold-all unfold-all'), sub('SonarLint', 'sonar-changed sonar-rules')]],
   ['Refactorizar', () => items('refactor - rename extract inline rewrite - rename-file delete-file')],
-  ['Ejecutar', () => [...items('run debug run-file debug-file run-args run-edit - browser browser-debug attach - stop debug-restart - resume pause step-over step-into step-out run-to-cursor show-current - evaluate watch console - breakpoint breakpoints mute'), null, sub('Consultas', 'sql-run sql-stop - sql-console sql-connection')]],
+  ['Ejecutar', () => [...items('run debug run-file debug-file run-args run-edit run-ai - browser browser-debug attach - stop debug-restart - resume pause step-over step-into step-out run-to-cursor show-current - evaluate watch console - breakpoint breakpoints mute'), null, sub('Consultas', 'sql-run sql-stop - sql-console sql-connection')]],
   ['Git', () => (git.inRepo()
-    ? [...items('commit push pull fetch - log'), sub('Este archivo', 'next-change previous-change undo-change - diff diff-branch file-log blame'), sub('Ramas', 'branch-switch branch-new branch-rename branch-delete - merge rebase - op-continue op-abort'), ...items('stash unstash tag remote - clone')]
+    ? [...items('commit push pull fetch rollback - log'), sub('Este archivo', 'next-change previous-change undo-change rollback-file - diff diff-branch file-log blame'), sub('Ramas', 'branch-switch branch-new branch-rename branch-delete - merge rebase - op-continue op-abort'), ...items('stash unstash tag remote - clone')]
     : items('git-init clone'))],
   ['Ventana', () => items('terminal terminal-here - open-right open-down split-right split-down unsplit other-pane - next-tab previous-tab - close close-others close-all - restart-lsp')],
   ['Ayuda', () => items('find-action keys keys-edit - about')],
@@ -357,10 +360,10 @@ dbg.onState.push(() => {
 });
 tabs.tabMenu.push((doc) => (doc.external ? [] : [
   null, { label: 'Mostrar en el proyecto', run: () => { show('project'); return tree.revealActive(); } }, ...fileExtras(doc.path)]));
-const fileExtras = (path: string): (MenuItem | null)[] => [
+const fileExtras = (path: string, paths = [path]): (MenuItem | null)[] => [
   ...(solo ? [] : [{ label: 'Preguntar al agente por esto', run: () => askAbout(`@${path} `, false) }]),
   ...dockerFile(path, absolute),
-  ...(git.inRepo() ? [{ label: 'Historial en Git', run: () => git.showLog(path) }, { label: 'Comparar con otra rama…', run: () => git.compareWithBranch(path) }] : []),
+  ...(git.inRepo() ? [...rollbackItem(...paths), { label: 'Historial en Git', run: () => git.showLog(path) }, { label: 'Comparar con otra rama…', run: () => git.compareWithBranch(path) }] : []),
   { label: 'Historial local…', run: () => git.localHistory(path) },
   ...(/\.(html?|svg)$/i.test(path) ? [{ label: 'Abrir en el navegador', run: () => openBrowser(monaco.Uri.file(absolute(path)).toString(true)) }] : []),
 ];
@@ -376,7 +379,7 @@ tabs.extendEditors((editor) => {
     if (at && !editor.getSelection()?.containsPosition(at)) editor.setPosition(at);
     editor.focus();
     const usable = (ids: string) => { const list = items(ids).filter((i) => !i?.disabled); return list.filter((i, n) => i || (n > 0 && list[n - 1] && n < list.length - 1)); };
-    menu(e.event.browserEvent.clientX, e.event.browserEvent.clientY, usable('fix - definition implementation type usages callers - rename refactor format - comment comment-paragraph comment-block - cut copy paste - sql-run run-file debug-file evaluate watch - blame file-log - agent-ask'));
+    menu(e.event.browserEvent.clientX, e.event.browserEvent.clientY, usable('fix - definition implementation type usages callers - rename refactor format - comment comment-paragraph comment-block - cut copy paste - sql-run run-file debug-file evaluate watch - blame file-log rollback-file - agent-ask'));
   });
 });
 
@@ -520,7 +523,7 @@ async function openProject(root: string) {
   showHints();
   onPrefs.push(showHints);
   setShowTerminals(() => show('terminal'));
-  tree.setupTree({ watched: watch, runFile, debugFile: dbg.debugFile, openTerminal, extra: (p) => [null, ...fileExtras(p)] });
+  tree.setupTree({ watched: watch, runFile, debugFile: dbg.debugFile, openTerminal, extra: (p) => [null, ...fileExtras(p, tree.chosen(p))] });
   drawStatus();
   listenKeys();
   window.addEventListener('blur', () => { saveAll().catch(() => {}); });

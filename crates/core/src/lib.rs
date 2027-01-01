@@ -22,6 +22,7 @@ pub mod python;
 pub mod run;
 pub mod run_types;
 pub mod search;
+pub mod setup;
 mod shell;
 pub mod term;
 pub mod tools;

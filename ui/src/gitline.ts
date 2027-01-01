@@ -9,6 +9,7 @@ import { blame as annotate, git, gitHooks, showCommitOf, showLog } from './git';
 import { locale } from './i18n';
 import { onPrefs, prefs } from './prefs';
 import { activeEditor, extendEditors, openDiff } from './tabs';
+import { rollbackItem } from './rollback';
 
 const docOf = (m: monaco.editor.ITextModel) => getDoc(m.uri.toString());
 type Editor = monaco.editor.IStandaloneCodeEditor;
@@ -71,7 +72,7 @@ function signLines(editor: Editor) {
     setTimeout(() => menu(posx, posy, [
       { label: `${b.hash.slice(0, 8)} · ${b.author} · ${new Date(b.time * 1000).toLocaleString(locale, { dateStyle: 'medium', timeStyle: 'short' })}`, disabled: true }, null,
       { label: 'Ver el commit', run: () => showCommitOf(b.hash) }, { label: 'Historial del archivo', run: () => showLog(path) },
-      { label: 'Ver quién cambió cada línea', run: annotate }, { label: 'Copiar identificador', run: () => copy(b.hash) },
+      { label: 'Ver quién cambió cada línea', run: annotate }, ...rollbackItem(path), { label: 'Copiar identificador', run: () => copy(b.hash) },
     ]));
   });
   redraws.add(soon);

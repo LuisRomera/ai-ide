@@ -221,6 +221,8 @@ pub enum Ask {
     Models { provider: core::api::Provider },
     /// The message for a commit of these files, or how the one that has been begun goes on.
     Message { agent: String, root: PathBuf, #[serde(default)] model: String, paths: Vec<String>, #[serde(default)] amend: bool, #[serde(default)] begun: String, #[serde(default)] hint: String, #[serde(default)] language: String },
+    /// How the project is started, or the rest of one configuration.
+    Setup { agent: String, root: PathBuf, #[serde(default)] model: String, #[serde(default)] begun: Option<Box<aide_core::run::RunConfig>>, #[serde(default)] hint: String, #[serde(default)] language: String },
 }
 
 pub async fn ask(State(app): State<Shared>, Json(q): Json<Ask>) -> Reply {
@@ -308,8 +310,17 @@ pub async fn ask(State(app): State<Shared>, Json(q): Json<Ask>) -> Reply {
             let r = root.clone();
             let (diff, log) = tokio::task::spawn_blocking(move || aide_core::git::describe(&r, &paths, amend)).await.map_err(|e| Error::Invalid(e.to_string()))??;
             let text = once::message(&diff, &log, &begun, &hint, &language);
-            let said = once::ask(&hub, &agent, root, &model, text).await.map_err(Error::Invalid)?;
+            let said = once::ask(&hub, &agent, root, &model, once::COMMIT, text).await.map_err(Error::Invalid)?;
             Ok(Json(json!(once::clean(&said, &begun))))
+        }
+        Ask::Setup { agent, root, model, begun, hint, language } => {
+            let r = root.clone();
+            let project = tokio::task::spawn_blocking(move || aide_core::setup::describe(&r)).await.map_err(|e| Error::Invalid(e.to_string()))?;
+            // The values of its variables may be passwords.
+            let begun = begun.map(|c| json!({ "name": c.name, "type": c.type_, "cwd": c.cwd, "values": c.values, "env": c.env.keys().collect::<Vec<_>>(), "before": c.before }).to_string());
+            let text = once::setup(&project, &aide_core::setup::types(), begun.as_deref(), &hint, &language);
+            let said = once::ask(&hub, &agent, root.clone(), &model, once::SETUP, text).await.map_err(Error::Invalid)?;
+            blocking(move || aide_core::setup::read(&root, &said)).await
         }
         Ask::Models { mut provider } => {
             if provider.key == SAME { provider.key = core::saved(&config).providers.into_iter().find(|p| p.id == provider.id).map(|p| p.key).unwrap_or_default(); }

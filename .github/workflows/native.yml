@@ -52,7 +52,10 @@ jobs:
           "${run[@]}" crates/native/window-test.py "$app" "$RUNNER_TEMP/window.png"
       - if: always() && !matrix.cross
         uses: actions/upload-artifact@v4
-        with: { name: window-${{ matrix.name }}, path: '${{ runner.temp }}/window.png', if-no-files-found: ignore }
+        with:
+          name: window-${{ matrix.name }}
+          path: ${{ runner.temp }}/window.png
+          if-no-files-found: ignore
       # As it would be published: without what lets a test drive it.
       - run: cargo build --release --target ${{ matrix.target }} -p ai-ide-native
       - uses: actions/upload-artifact@v4
